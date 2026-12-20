@@ -4,7 +4,6 @@
 #include <QObject>
 #include <QProcess>
 #include <QVector>
-#include <QDateTime>
 #include <QSet>
 #include "ProgressParser.h"
 #include "DownloadProgressAggregator.h"
@@ -38,8 +37,13 @@ private slots:
 
 private:
     void processLineBuffer(QString &buffer, bool isErrorStream);
+    void collectPendingOutput();
+    void registerSessionFile(const QString &path);
+    void deleteSessionFiles(const QSet<QString> &paths);
     void cleanupTempFiles();
     void cleanupAudioCoverTempFiles();
+    void cleanupFailedSessionFiles();
+    bool isPreexistingFile(const QString &path) const;
     QVector<unsigned long> getProcessTreePids(unsigned long parentPid);
     void suspendProcessTree(unsigned long parentPid);
     void resumeProcessTree(unsigned long parentPid);
@@ -48,18 +52,19 @@ private:
     QProcess *m_process;
     void *m_jobObject;
     QString m_outputDir;
-    QString m_targetFilePath;
+    // Absolute paths of the files yt-dlp reported creating in this session (Destination, Merger,
+    // ExtractAudio, thumbnail/embed steps). Cleanup may only ever touch these and their temp siblings.
     QSet<QString> m_createdFiles;
-    QDateTime m_startTime;
+    // Case-folded paths of files that were in the output dir before yt-dlp started; never deleted
+    QSet<QString> m_preexistingFiles;
     QString m_stdoutBuffer;
     QString m_stderrBuffer;
     bool m_isPaused;
     bool m_isCancelled;
     bool m_isThumbnailMode;
     bool m_isPlaylist;
-    QDateTime m_currentPlaylistItemStartTime;
+    // Subset of m_createdFiles belonging to the playlist item being downloaded right now
     QSet<QString> m_currentPlaylistItemFiles;
-    QSet<QString> m_currentPlaylistItemBaseNames;
     DownloadProgressAggregator m_aggregator;
 };
 

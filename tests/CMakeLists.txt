@@ -1,3 +1,48 @@
+enable_testing()
+
+# Non-GUI core compiled once and shared by the deterministic tests
+add_library(UmlCore STATIC
+    ../src/CommandBuilder.cpp
+    ../src/ProgressParser.cpp
+    ../src/DownloadProgressAggregator.cpp
+    ../src/ProcessRunner.cpp
+    ../src/EngineUpdater.cpp
+    ../src/EmbeddedToolsManager.cpp
+    ../include/CommandBuilder.h
+    ../include/ProgressParser.h
+    ../include/DownloadProgressAggregator.h
+    ../include/ProcessRunner.h
+    ../include/EngineUpdater.h
+    ../include/EmbeddedToolsManager.h
+)
+target_link_libraries(UmlCore PUBLIC Qt6::Core Qt6::Network)
+
+# Stand-in for yt-dlp.exe used by the offline cleanup test (never touches the network)
+add_executable(FakeYtDlp fake_ytdlp.cpp)
+target_link_libraries(FakeYtDlp PRIVATE shell32)
+
+add_executable(TestCleanupSafety test_cleanup_safety.cpp)
+target_link_libraries(TestCleanupSafety PRIVATE UmlCore)
+add_dependencies(TestCleanupSafety FakeYtDlp)
+add_test(NAME CleanupSafety COMMAND TestCleanupSafety $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(CleanupSafety PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+add_executable(TestProgressPassthrough test_progress_passthrough.cpp)
+target_link_libraries(TestProgressPassthrough PRIVATE UmlCore)
+add_dependencies(TestProgressPassthrough FakeYtDlp)
+add_test(NAME ProgressPassthrough COMMAND TestProgressPassthrough $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(ProgressPassthrough PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+if(MSVC)
+    target_compile_options(FakeYtDlp PRIVATE /utf-8)
+    target_compile_options(TestCleanupSafety PRIVATE /utf-8)
+    target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
+endif()
+
 set(TEST_COMMON_SOURCES
     ../src/MainWindow.cpp
     ../src/SidebarWidget.cpp

@@ -67,6 +67,132 @@ static bool tryRemoveFileWithRetry(const QString &filePath) {
     return false;
 }
 
+// ---- File tracking used by cleanup -------------------------------------------------------
+// yt-dlp prints the final path of every file it creates. Cleanup relies exclusively on these
+// reported paths plus their well-known temporary siblings, so it can never touch files that do
+// not belong to the current download: no directory globbing, no modification-time heuristics.
+
+// Absolute, '/'-separated form of a path printed by yt-dlp
+static QString normalizeReportedPath(const QString &path) {
+    QString normalized = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (QFileInfo(normalized).isAbsolute()) {
+        return normalized;
+    }
+    // yt-dlp inherits our working directory
+    return QDir::cleanPath(QDir(QDir::currentPath()).filePath(normalized));
+}
+
+// Case-insensitive identity of a path (NTFS is case-insensitive)
+static QString pathKey(const QString &path) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
+}
+
+static bool isStandaloneImage(const QString &path) {
+    static const QStringList imageSuffixes = {"jpg", "jpeg", "png", "webp"};
+    return imageSuffixes.contains(QFileInfo(path).suffix(), Qt::CaseInsensitive);
+}
+
+static bool isPathInsideDir(const QString &absPath, const QString &dir) {
+    QString prefix = QDir::cleanPath(QDir(QDir::fromNativeSeparators(dir)).absolutePath());
+    if (!prefix.endsWith('/')) {
+        prefix += '/';
+    }
+    return absPath.compare(prefix, Qt::CaseInsensitive) == 0
+        || absPath.startsWith(prefix, Qt::CaseInsensitive);
+}
+
+// Every file a yt-dlp output line announces it creates or rewrites in this session:
+//  - "[download] Destination: X", "[ExtractAudio] Destination: X", "...; Destination: X"
+//  - "[info] Writing video thumbnail [N] to: X"
+//  - "[Merger] Merging formats into \"X\""
+//  - thumbnail/embed steps: "Converting thumbnail \"A\" to <ext>" and "Correcting thumbnail
+//    \"A\" extension to <ext>" (the result is A with another extension), "Adding thumbnail to
+//    \"X\"", "Adding metadata to \"X\"", "Re-encoding \"X\" ..."
+// Files that are only mentioned as already downloaded are deliberately not matched.
+static QStringList reportedFilePaths(const QString &line) {
+    static QRegularExpression rxDestination(R"re(\bDestination:\s*(.+)$)re");
+    static QRegularExpression rxWritingThumbnail(
+        R"re(\bWriting\s+\S+(?:\s+\S+)?\s+thumbnail(?:\s+\S+)?\s+to:\s*(.+)$)re",
+        QRegularExpression::CaseInsensitiveOption);
+    static QRegularExpression rxMerging(R"re(Merging\s+formats\s+into\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
+    static QRegularExpression rxThumbnailConvert(R"re((?:Converting|Correcting)\s+thumbnail\s+"([^"]+)"\s+(?:to|extension\s+to)\s+(\w+))re", QRegularExpression::CaseInsensitiveOption);
+    static QRegularExpression rxInPlace(R"re((?:Adding|Embedding)\s+(?:thumbnail|metadata|subtitles|chapters)\s+(?:to|in)\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
+    static QRegularExpression rxReencode(R"re(Re-encoding\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
+
+    QStringList paths;
+
+    QRegularExpressionMatch match = rxDestination.match(line);
+    if (match.hasMatch()) {
+        paths << match.captured(1).trimmed();
+    }
+
+    match = rxWritingThumbnail.match(line);
+    if (match.hasMatch()) {
+        paths << match.captured(1).trimmed();
+    }
+
+    match = rxMerging.match(line);
+    if (match.hasMatch()) {
+        paths << match.captured(1).trimmed();
+    }
+
+    match = rxThumbnailConvert.match(line);
+    if (match.hasMatch()) {
+        const QString source = match.captured(1).trimmed();
+        const QFileInfo sourceInfo(source);
+        paths << source
+              << sourceInfo.path() + '/' + sourceInfo.completeBaseName() + '.' + match.captured(2).trimmed();
+    }
+
+    match = rxInPlace.match(line);
+    if (match.hasMatch()) {
+        paths << match.captured(1).trimmed();
+    }
+
+    match = rxReencode.match(line);
+    if (match.hasMatch()) {
+        paths << match.captured(1).trimmed();
+    }
+
+    return paths;
+}
+
+// Post-processor temporary files yt-dlp creates next to a final file: "<name>.temp.<ext>" and
+// "<name>.keyframes.temp.<ext>".
+static QStringList postProcessorTempSiblings(const QString &finalPath) {
+    const QFileInfo info(finalPath);
+    QStringList siblings;
+    if (!info.suffix().isEmpty()) {
+        for (const QString &inserted : {QStringLiteral("temp"), QStringLiteral("keyframes.temp")}) {
+            siblings << info.path() + '/' + info.completeBaseName() + '.' + inserted + '.' + info.suffix();
+        }
+    }
+    return siblings;
+}
+
+// Temporary files yt-dlp creates next to a final file while producing it: "<final>.part",
+// "<final>.ytdl", "<final>.part-Frag<N>" (HLS/DASH fragments) and the "<name>.temp.<ext>" /
+// "<name>.keyframes.temp.<ext>" outputs of its ffmpeg post-processors.
+static QStringList knownTempSiblings(const QString &finalPath) {
+    const QFileInfo info(finalPath);
+    QStringList siblings;
+    for (const QString &suffix : {QStringLiteral("part"), QStringLiteral("ytdl"), QStringLiteral("temp")}) {
+        siblings << finalPath + '.' + suffix;
+    }
+    siblings << postProcessorTempSiblings(finalPath);
+
+    // Matched by plain prefix on purpose: file names often contain glob metacharacters ("[1080p]")
+    const QString fragmentPrefix = info.fileName() + ".part-Frag";
+    const QDir dir(info.path());
+    const QStringList fileNames = dir.entryList(QDir::Files);
+    for (const QString &name : fileNames) {
+        if (name.startsWith(fragmentPrefix)) {
+            siblings << dir.filePath(name);
+        }
+    }
+    return siblings;
+}
+
 ProcessRunner::ProcessRunner(QObject *parent)
     : QObject(parent), m_process(new QProcess(this)), m_jobObject(nullptr), m_isPaused(false), m_isCancelled(false), m_isThumbnailMode(false), m_isPlaylist(false)
 {
@@ -99,16 +225,21 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     if (isRunning()) return;
 
     m_outputDir = outputDir;
-    m_targetFilePath.clear();
     m_createdFiles.clear();
-    m_startTime = QDateTime::currentDateTime();
+    // Files present before yt-dlp starts are never deleted, even if yt-dlp later names one of them
+    // (e.g. "has already been downloaded" followed by "Adding thumbnail to").
+    m_preexistingFiles.clear();
+    if (!outputDir.isEmpty()) {
+        const QFileInfoList existing = QDir(outputDir).entryInfoList(QDir::Files | QDir::Hidden | QDir::System);
+        for (const QFileInfo &fi : existing) {
+            m_preexistingFiles.insert(pathKey(fi.absoluteFilePath()));
+        }
+    }
     m_isPaused = false;
     m_isCancelled = false;
     m_isThumbnailMode = args.contains("--skip-download");
     m_isPlaylist = false;
-    m_currentPlaylistItemStartTime = QDateTime();
     m_currentPlaylistItemFiles.clear();
-    m_currentPlaylistItemBaseNames.clear();
     m_aggregator.reset();
 
     bool isAudioOnly = args.contains("-x") || args.contains("--audio-format");
@@ -152,8 +283,11 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     if (oIndex >= 0 && oIndex + 1 < args.size()) {
         QString tmpl = args[oIndex + 1];
         if (!tmpl.contains("%(")) {
-            m_targetFilePath = tmpl;
-            m_createdFiles.insert(tmpl);
+            // Only register an exact output template when the target does not already exist on
+            // disk; a pre-existing user file must survive if the download is cancelled.
+            if (!QFileInfo::exists(tmpl)) {
+                registerSessionFile(tmpl);
+            }
         }
     }
 
@@ -243,128 +377,108 @@ void ProcessRunner::cancel() {
 
     QThread::msleep(150);
 
+    // Make sure every line yt-dlp printed was parsed before deciding what to delete
+    collectPendingOutput();
     cleanupTempFiles();
 
     m_isPaused = false;
     emit pauseStateChanged(false);
 }
 
-void ProcessRunner::cleanupAudioCoverTempFiles() {
-    if (m_outputDir.isEmpty()) return;
-    QDir dir(m_outputDir);
-    if (!dir.exists()) return;
-
-    // Delete any leftover standalone image file (.jpg, .jpeg, .png, .webp) created during video/audio download sessions
-    QStringList imageFilters = {"*.jpg", "*.jpeg", "*.png", "*.webp"};
-    QFileInfoList imageFiles = dir.entryInfoList(imageFilters, QDir::Files);
-    for (const QFileInfo &f : imageFiles) {
-        if (!m_targetFilePath.isEmpty() && f.absoluteFilePath() == QFileInfo(m_targetFilePath).absoluteFilePath()) {
-            continue;
-        }
-        // NEVER delete preview files explicitly downloaded by the user (_preview)
-        if (f.fileName().contains("_preview", Qt::CaseInsensitive)) {
-            continue;
-        }
-        if (m_startTime.isValid() && f.lastModified() >= m_startTime.addSecs(-15)) {
-            tryRemoveFileWithRetry(f.absoluteFilePath());
-        }
+void ProcessRunner::collectPendingOutput() {
+    m_stdoutBuffer += decodeProcessOutput(m_process->readAllStandardOutput());
+    m_stderrBuffer += decodeProcessOutput(m_process->readAllStandardError());
+    if (!m_stdoutBuffer.trimmed().isEmpty()) {
+        processLineBuffer(m_stdoutBuffer, false);
+    }
+    if (!m_stderrBuffer.trimmed().isEmpty()) {
+        processLineBuffer(m_stderrBuffer, true);
     }
 }
 
-void ProcessRunner::cleanupTempFiles() {
-    if (m_outputDir.isEmpty()) return;
-    QDir dir(m_outputDir);
-    if (!dir.exists()) return;
+void ProcessRunner::registerSessionFile(const QString &path) {
+    if (path.isEmpty()) return;
 
-    QSet<QString> filesToDelete;
+    const QString absPath = normalizeReportedPath(path);
+    // Whatever yt-dlp reports outside the output directory was not created by this download
+    if (!isPathInsideDir(absPath, m_outputDir)) return;
 
-    if (m_isPlaylist) {
-        // PLAYLIST CANCEL CLEANUP: Delete ONLY files associated with the currently in-progress item
-        QStringList filters = {"*.part", "*.ytdl", "*.temp", "*.Frag*", "*.f[0-9]*"};
-        for (const QString &filter : filters) {
-            QFileInfoList files = dir.entryInfoList(QStringList() << filter, QDir::Files);
-            for (const QFileInfo &fileInfo : files) {
-                if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
-                    continue;
-                }
-                if (m_currentPlaylistItemStartTime.isValid() && fileInfo.lastModified() >= m_currentPlaylistItemStartTime.addSecs(-15)) {
-                    filesToDelete.insert(fileInfo.absoluteFilePath());
-                }
-            }
+    m_createdFiles.insert(absPath);
+    m_currentPlaylistItemFiles.insert(absPath);
+}
+
+bool ProcessRunner::isPreexistingFile(const QString &path) const {
+    return m_preexistingFiles.contains(pathKey(path));
+}
+
+void ProcessRunner::deleteSessionFiles(const QSet<QString> &paths) {
+    for (const QString &filePath : paths) {
+        // NEVER delete preview files explicitly downloaded by the user (_preview)
+        if (QFileInfo(filePath).fileName().contains("_preview", Qt::CaseInsensitive)) {
+            continue;
+        }
+        if (isPreexistingFile(filePath)) {
+            continue;
+        }
+        if (!QFile::exists(filePath)) {
+            continue;
         }
 
-        for (const QString &cPath : m_currentPlaylistItemFiles) {
-            if (QFile::exists(cPath)) {
-                filesToDelete.insert(cPath);
-            }
-        }
-
-        for (const QString &bName : m_currentPlaylistItemBaseNames) {
-            QFileInfoList matchedFiles = dir.entryInfoList(QStringList() << (bName + "*"), QDir::Files);
-            for (const QFileInfo &fileInfo : matchedFiles) {
-                if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
-                    continue;
-                }
-                if (m_currentPlaylistItemStartTime.isValid() && fileInfo.lastModified() >= m_currentPlaylistItemStartTime.addSecs(-15)) {
-                    filesToDelete.insert(fileInfo.absoluteFilePath());
-                }
-            }
-        }
-    } else {
-        // SINGLE MEDIA CANCEL CLEANUP: Delete temporary/partial files for the single session
-        QStringList filters = {"*.part", "*.ytdl", "*.temp", "*.Frag*", "*.f[0-9]*"};
-        for (const QString &filter : filters) {
-            QFileInfoList files = dir.entryInfoList(QStringList() << filter, QDir::Files);
-            for (const QFileInfo &fileInfo : files) {
-                if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
-                    continue;
-                }
-                filesToDelete.insert(fileInfo.absoluteFilePath());
-            }
-        }
-
-        QSet<QString> candidatePaths = m_createdFiles;
-        if (!m_targetFilePath.isEmpty()) candidatePaths.insert(m_targetFilePath);
-
-        for (const QString &cPath : candidatePaths) {
-            QFileInfo cInfo(cPath);
-            QString baseName = cInfo.completeBaseName();
-            int dotIdx = baseName.indexOf('.');
-            if (dotIdx > 0) {
-                baseName = baseName.left(dotIdx);
-            }
-            if (!baseName.isEmpty() && baseName.length() >= 2) {
-                QFileInfoList matchedFiles = dir.entryInfoList(QStringList() << (baseName + "*"), QDir::Files);
-                for (const QFileInfo &fileInfo : matchedFiles) {
-                    if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
-                        continue;
-                    }
-                    filesToDelete.insert(fileInfo.absoluteFilePath());
-                }
-            }
-        }
-
-        if (m_startTime.isValid()) {
-            QFileInfoList allFiles = dir.entryInfoList(QDir::Files);
-            for (const QFileInfo &fileInfo : allFiles) {
-                if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
-                    continue;
-                }
-                if (fileInfo.lastModified() >= m_startTime.addSecs(-15)) {
-                    filesToDelete.insert(fileInfo.absoluteFilePath());
-                }
-            }
-        }
-    }
-
-    for (const QString &filePath : filesToDelete) {
-        bool ok = tryRemoveFileWithRetry(filePath);
-        if (ok) {
+        if (tryRemoveFileWithRetry(filePath)) {
             emit logOutputEmitted(QString("🗑  Удален временный файл: %1").arg(QFileInfo(filePath).fileName()));
         } else {
             emit logOutputEmitted(QString("⚠  Не удалось удалить заблокированный файл: %1").arg(QFileInfo(filePath).fileName()));
         }
     }
+}
+
+void ProcessRunner::cleanupAudioCoverTempFiles() {
+    // Delete only standalone image files yt-dlp reported in this session (thumbnail/cover
+    // leftovers of audio and video downloads). Files it never reported are never touched.
+    QSet<QString> images;
+    for (const QString &reportedPath : m_createdFiles) {
+        if (isStandaloneImage(reportedPath)) {
+            images.insert(reportedPath);
+        }
+    }
+    deleteSessionFiles(images);
+}
+
+// yt-dlp exited with an error (not user cancel). Keep complete outputs and download resume/reuse
+// state (*.part, *.ytdl, *.part-Frag*, and intermediate *.fNNN streams) so a retry does not lose
+// multi-GB VOD progress. Remove only post-processor temporaries (*.temp.<ext>,
+// *.keyframes.temp.<ext>) and standalone thumbnail/cover images (never in thumbnail/preview mode).
+void ProcessRunner::cleanupFailedSessionFiles() {
+    if (m_outputDir.isEmpty()) return;
+
+    QSet<QString> filesToDelete;
+    for (const QString &reportedPath : m_createdFiles) {
+        for (const QString &sibling : postProcessorTempSiblings(reportedPath)) {
+            filesToDelete.insert(sibling);
+        }
+        if (!m_isThumbnailMode && isStandaloneImage(reportedPath)) {
+            filesToDelete.insert(reportedPath);
+        }
+    }
+    deleteSessionFiles(filesToDelete);
+}
+
+void ProcessRunner::cleanupTempFiles() {
+    if (m_outputDir.isEmpty()) return;
+
+    // Only files yt-dlp itself reported may be removed. For a playlist that is the item being
+    // downloaded (finished items are kept), otherwise everything reported in this session.
+    const QSet<QString> reported = m_isPlaylist ? m_currentPlaylistItemFiles : m_createdFiles;
+
+    QSet<QString> filesToDelete;
+    for (const QString &reportedPath : reported) {
+        filesToDelete.insert(reportedPath);
+        for (const QString &sibling : knownTempSiblings(reportedPath)) {
+            filesToDelete.insert(sibling);
+        }
+    }
+
+    deleteSessionFiles(filesToDelete);
 }
 
 void ProcessRunner::onReadyReadStandardOutput() {
@@ -393,9 +507,12 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
         QRegularExpressionMatch playMatch = rxPlayItem.match(line);
         if (playMatch.hasMatch()) {
             m_isPlaylist = true;
-            m_currentPlaylistItemStartTime = QDateTime::currentDateTime();
             m_currentPlaylistItemFiles.clear();
-            m_currentPlaylistItemBaseNames.clear();
+        }
+
+        // Remember every file yt-dlp reports for this session - cleanup may delete nothing else
+        for (const QString &reportedPath : reportedFilePaths(line)) {
+            registerSessionFile(reportedPath);
         }
 
         ParsedProgress progress = m_aggregator.processLine(line);
@@ -406,25 +523,6 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
 
         emit logOutputEmitted(line);
 
-        if (!progress.destinationFile.isEmpty()) {
-            m_targetFilePath = progress.destinationFile;
-            m_createdFiles.insert(progress.destinationFile);
-
-            m_currentPlaylistItemFiles.insert(progress.destinationFile);
-            QFileInfo cInfo(progress.destinationFile);
-            QString bName = cInfo.completeBaseName();
-            int dotIdx = bName.indexOf('.');
-            if (dotIdx > 0) {
-                bName = bName.left(dotIdx);
-            }
-            if (!bName.isEmpty() && bName.length() >= 2) {
-                m_currentPlaylistItemBaseNames.insert(bName);
-            }
-            if (!m_currentPlaylistItemStartTime.isValid()) {
-                m_currentPlaylistItemStartTime = QDateTime::currentDateTime();
-            }
-        }
-
         if (isErrorStream && !progress.isError && progress.type == ProgressType::GenericInfo) {
             progress.type = ProgressType::Warning;
         }
@@ -433,12 +531,8 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
 }
 
 void ProcessRunner::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
-    if (!m_stdoutBuffer.trimmed().isEmpty()) {
-        processLineBuffer(m_stdoutBuffer, false);
-    }
-    if (!m_stderrBuffer.trimmed().isEmpty()) {
-        processLineBuffer(m_stderrBuffer, true);
-    }
+    // Read and parse everything yt-dlp wrote before it exited, so cleanup knows every reported file
+    collectPendingOutput();
 
     bool wasCancelled = m_isCancelled;
     m_isPaused = false;
@@ -446,12 +540,19 @@ void ProcessRunner::onProcessFinished(int exitCode, QProcess::ExitStatus exitSta
 
     if (wasCancelled) {
         cleanupTempFiles();
+        if (!m_isThumbnailMode) {
+            cleanupAudioCoverTempFiles();
+        }
         emit finished(false, -1);
     } else {
         bool success = (exitStatus == QProcess::NormalExit && exitCode == 0);
-        if (success && !m_isThumbnailMode) {
-            // Clean up standalone image cover files created during audio/video downloads
-            cleanupAudioCoverTempFiles();
+        if (success) {
+            if (!m_isThumbnailMode) {
+                // Clean up standalone image cover files created during audio/video downloads
+                cleanupAudioCoverTempFiles();
+            }
+        } else {
+            cleanupFailedSessionFiles();
         }
         emit finished(success, exitCode);
     }
