@@ -1,15 +1,15 @@
-[twitch:vod] Extracting URL: https://www.twitch.tv/videos/2733270222
-[twitch:vod] 2733270222: Downloading stream metadata GraphQL
-[twitch:vod] 2733270222: Downloading video access_grant GraphQL
-[twitch:vod] 2733270222: Downloading m3u8 information
-[twitch:vod] 2733270222: Downloading storyboard metadata JSON
-[info] v2733270222: Downloading 1 format(s): Audio_Only
+[twitch:vod] Extracting URL: https://www.twitch.tv/videos/0000000000
+[twitch:vod] 0000000000: Downloading stream metadata GraphQL
+[twitch:vod] 0000000000: Downloading video access_grant GraphQL
+[twitch:vod] 0000000000: Downloading m3u8 information
+[twitch:vod] 0000000000: Downloading storyboard metadata JSON
+[info] v0000000000: Downloading 1 format(s): Audio_Only
 [info] Downloading video thumbnail 1 ...
-[info] Writing video thumbnail 1 to: {DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03.jpg
-[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03.jpg"; already is in target format jpg
+[info] Writing video thumbnail 1 to: {DIR}\Video Title.jpg
+[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Video Title.jpg"; already is in target format jpg
 [hlsnative] Downloading m3u8 manifest
 [hlsnative] Total fragments: 3
-[download] Destination: {DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03.mp4
+[download] Destination: {DIR}\Video Title.mp4
 [download]   0.2% of ~ 617.98KiB at    5.53KiB/s ETA Unknown (frag 0/3)
 [download]   0.5% of ~ 620.98KiB at    5.53KiB/s ETA Unknown (frag 0/3)
 [download]   1.1% of ~ 626.98KiB at    5.53KiB/s ETA Unknown (frag 0/3)
@@ -39,7 +39,7 @@
 [download]  75.6% of ~   1.02MiB at    1.11MiB/s ETA Unknown (frag 2/3)
 [download]  64.4% of ~   1.20MiB at    1.11MiB/s ETA Unknown (frag 3/3)
 [download] 100% of  790.37KiB in 00:00:00 at 3.35MiB/s
-[FixupM3u8] Fixing MPEG-TS in MP4 container of "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03.mp4"
-[ExtractAudio] Destination: {DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03.mp3
-Deleting original file {DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03.mp4 (pass -k to keep)
-[EmbedThumbnail] ffmpeg: Adding thumbnail to "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03.mp3"
+[FixupM3u8] Fixing MPEG-TS in MP4 container of "{DIR}\Video Title.mp4"
+[ExtractAudio] Destination: {DIR}\Video Title.mp3
+Deleting original file {DIR}\Video Title.mp4 (pass -k to keep)
+[EmbedThumbnail] ffmpeg: Adding thumbnail to "{DIR}\Video Title.mp3"

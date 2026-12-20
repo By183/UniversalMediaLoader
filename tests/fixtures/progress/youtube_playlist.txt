@@ -1,25 +1,25 @@
-[youtube:tab] Extracting URL: https://www.youtube.com/playlist?list=PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj
-[youtube:tab] PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj: Downloading webpage
-[youtube:tab] PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj: Redownloading playlist API JSON with unavailable videos
-[download] Downloading playlist: Pop Music Playlist - Timeless Pop Songs (Updated Weekly 2027)
-[youtube:tab] Playlist Pop Music Playlist - Timeless Pop Songs (Updated Weekly 2027): Downloading 2 items of 200
+[youtube:tab] Extracting URL: https://www.youtube.com/playlist?list=PL00000000000000000000000000000000
+[youtube:tab] PL00000000000000000000000000000000: Downloading webpage
+[youtube:tab] PL00000000000000000000000000000000: Redownloading playlist API JSON with unavailable videos
+[download] Downloading playlist: Sample Playlist
+[youtube:tab] Playlist Sample Playlist: Downloading 2 items of 200
 [download] Downloading item 1 of 2
-[youtube] Extracting URL: https://www.youtube.com/watch?v=kPa7bsKwL-c
-[youtube] kPa7bsKwL-c: Downloading webpage
-[youtube] kPa7bsKwL-c: Downloading tv samsung client config
-[youtube] kPa7bsKwL-c: Downloading player 32ecd6ef-tcl
-[youtube] kPa7bsKwL-c: Downloading tv samsung player API JSON
-[youtube] kPa7bsKwL-c: Downloading visionos player API JSON
+[youtube] Extracting URL: https://www.youtube.com/watch?v=00000000001
+[youtube] 00000000001: Downloading webpage
+[youtube] 00000000001: Downloading tv samsung client config
+[youtube] 00000000001: Downloading player 32ecd6ef-tcl
+[youtube] 00000000001: Downloading tv samsung player API JSON
+[youtube] 00000000001: Downloading visionos player API JSON
 [youtube] [jsc:node] Solving JS challenges using node
-[youtube] kPa7bsKwL-c: Downloading m3u8 information
-[info] kPa7bsKwL-c: Downloading 1 format(s): 230+251
+[youtube] 00000000001: Downloading m3u8 information
+[info] 00000000001: Downloading 1 format(s): 230+251
 [info] Downloading video thumbnail 41 ...
-[info] Writing video thumbnail 41 to: {DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].webp
-[ThumbnailsConvertor] Converting thumbnail "{DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].webp" to jpg
-Deleting original file {DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].webp (pass -k to keep)
+[info] Writing video thumbnail 41 to: {DIR}\Track A - Song 1 (Official Video) [360p].webp
+[ThumbnailsConvertor] Converting thumbnail "{DIR}\Track A - Song 1 (Official Video) [360p].webp" to jpg
+Deleting original file {DIR}\Track A - Song 1 (Official Video) [360p].webp (pass -k to keep)
 [hlsnative] Downloading m3u8 manifest
 [hlsnative] Total fragments: 46
-[download] Destination: {DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].f230.mp4
+[download] Destination: {DIR}\Track A - Song 1 (Official Video) [360p].f230.mp4
 [download] 100.0% of ~   1.00KiB at    4.30KiB/s ETA Unknown (frag 0/46)
 [download]   6.5% of ~  46.00KiB at    4.30KiB/s ETA Unknown (frag 0/46)
 [download]   5.1% of ~ 138.00KiB at    4.30KiB/s ETA Unknown (frag 0/46)
@@ -444,7 +444,7 @@ Deleting original file {DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official 
 [download]  99.5% of ~   9.83MiB at    4.80MiB/s ETA 00:00 (frag 46/46)
 [download] 100% of    9.78MiB in 00:00:02 at 4.63MiB/s
 [download] Sleeping 2.00 seconds as required by the site...
-[download] Destination: {DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].f251.webm
+[download] Destination: {DIR}\Track A - Song 1 (Official Video) [360p].f251.webm
 [download]   0.0% of    3.92MiB at  Unknown B/s ETA Unknown
 [download]   0.1% of    3.92MiB at    2.67MiB/s ETA 00:01
 [download]   0.2% of    3.92MiB at    5.03MiB/s ETA 00:00
@@ -458,26 +458,26 @@ Deleting original file {DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official 
 [download]  51.0% of    3.92MiB at   37.63MiB/s ETA 00:00
 [download] 100.0% of    3.92MiB at   58.72MiB/s ETA 00:00
 [download] 100% of    3.92MiB in 00:00:00 at 47.19MiB/s
-[Merger] Merging formats into "{DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].mp4"
-Deleting original file {DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].f251.webm (pass -k to keep)
-Deleting original file {DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].f230.mp4 (pass -k to keep)
-[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Lady Gaga, Bruno Mars - Die With A Smile (Official Music Video) [360p].mp4"
+[Merger] Merging formats into "{DIR}\Track A - Song 1 (Official Video) [360p].mp4"
+Deleting original file {DIR}\Track A - Song 1 (Official Video) [360p].f251.webm (pass -k to keep)
+Deleting original file {DIR}\Track A - Song 1 (Official Video) [360p].f230.mp4 (pass -k to keep)
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Track A - Song 1 (Official Video) [360p].mp4"
 [download] Downloading item 2 of 2
-[youtube] Extracting URL: https://www.youtube.com/watch?v=XXYlFuWEuKI
-[youtube] XXYlFuWEuKI: Downloading webpage
-[youtube] XXYlFuWEuKI: Downloading tv samsung client config
-[youtube] XXYlFuWEuKI: Downloading tv samsung player API JSON
-[youtube] XXYlFuWEuKI: Downloading visionos player API JSON
+[youtube] Extracting URL: https://www.youtube.com/watch?v=00000000002
+[youtube] 00000000002: Downloading webpage
+[youtube] 00000000002: Downloading tv samsung client config
+[youtube] 00000000002: Downloading tv samsung player API JSON
+[youtube] 00000000002: Downloading visionos player API JSON
 [youtube] [jsc:node] Solving JS challenges using node
-[youtube] XXYlFuWEuKI: Downloading m3u8 information
-[info] XXYlFuWEuKI: Downloading 1 format(s): 230+251
+[youtube] 00000000002: Downloading m3u8 information
+[info] 00000000002: Downloading 1 format(s): 230+251
 [info] Downloading video thumbnail 41 ...
-[info] Writing video thumbnail 41 to: {DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].webp
-[ThumbnailsConvertor] Converting thumbnail "{DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].webp" to jpg
-Deleting original file {DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].webp (pass -k to keep)
+[info] Writing video thumbnail 41 to: {DIR}\Track B - Song 2 (Official Video) [360p].webp
+[ThumbnailsConvertor] Converting thumbnail "{DIR}\Track B - Song 2 (Official Video) [360p].webp" to jpg
+Deleting original file {DIR}\Track B - Song 2 (Official Video) [360p].webp (pass -k to keep)
 [hlsnative] Downloading m3u8 manifest
 [hlsnative] Total fragments: 43
-[download] Destination: {DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].f230.mp4
+[download] Destination: {DIR}\Track B - Song 2 (Official Video) [360p].f230.mp4
 [download] 100.0% of ~   1.00KiB at      0.00B/s ETA Unknown (frag 0/43)
 [download]   7.0% of ~  43.00KiB at      0.00B/s ETA Unknown (frag 0/43)
 [download]   5.4% of ~ 129.00KiB at      0.00B/s ETA Unknown (frag 0/43)
@@ -861,7 +861,7 @@ Deleting original file {DIR}\The Weeknd - Save Your Tears (Official Music Video)
 [download]  99.4% of ~   7.77MiB at    5.42MiB/s ETA 00:00 (frag 43/43)
 [download] 100% of    7.72MiB in 00:00:01 at 5.30MiB/s
 [download] Sleeping 3.00 seconds as required by the site...
-[download] Destination: {DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].f251.webm
+[download] Destination: {DIR}\Track B - Song 2 (Official Video) [360p].f251.webm
 [download]   0.0% of    3.97MiB at  Unknown B/s ETA Unknown
 [download]   0.1% of    3.97MiB at  Unknown B/s ETA Unknown
 [download]   0.2% of    3.97MiB at    5.79MiB/s ETA 00:00
@@ -875,8 +875,8 @@ Deleting original file {DIR}\The Weeknd - Save Your Tears (Official Music Video)
 [download]  50.3% of    3.97MiB at   30.68MiB/s ETA 00:00
 [download] 100.0% of    3.97MiB at   48.10MiB/s ETA 00:00
 [download] 100% of    3.97MiB in 00:00:00 at 40.91MiB/s
-[Merger] Merging formats into "{DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].mp4"
-Deleting original file {DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].f230.mp4 (pass -k to keep)
-Deleting original file {DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].f251.webm (pass -k to keep)
-[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\The Weeknd - Save Your Tears (Official Music Video) [360p].mp4"
-[download] Finished downloading playlist: Pop Music Playlist - Timeless Pop Songs (Updated Weekly 2027)
+[Merger] Merging formats into "{DIR}\Track B - Song 2 (Official Video) [360p].mp4"
+Deleting original file {DIR}\Track B - Song 2 (Official Video) [360p].f230.mp4 (pass -k to keep)
+Deleting original file {DIR}\Track B - Song 2 (Official Video) [360p].f251.webm (pass -k to keep)
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Track B - Song 2 (Official Video) [360p].mp4"
+[download] Finished downloading playlist: Sample Playlist

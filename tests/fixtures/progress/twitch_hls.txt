@@ -1,15 +1,15 @@
-[twitch:vod] Extracting URL: https://www.twitch.tv/videos/2733270222
-[twitch:vod] 2733270222: Downloading stream metadata GraphQL
-[twitch:vod] 2733270222: Downloading video access_grant GraphQL
-[twitch:vod] 2733270222: Downloading m3u8 information
-[twitch:vod] 2733270222: Downloading storyboard metadata JSON
-[info] v2733270222: Downloading 1 format(s): 360p
+[twitch:vod] Extracting URL: https://www.twitch.tv/videos/0000000000
+[twitch:vod] 0000000000: Downloading stream metadata GraphQL
+[twitch:vod] 0000000000: Downloading video access_grant GraphQL
+[twitch:vod] 0000000000: Downloading m3u8 information
+[twitch:vod] 0000000000: Downloading storyboard metadata JSON
+[info] v0000000000: Downloading 1 format(s): 360p
 [info] Downloading video thumbnail 1 ...
-[info] Writing video thumbnail 1 to: {DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].jpg
-[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].jpg"; already is in target format jpg
+[info] Writing video thumbnail 1 to: {DIR}\Video Title [360p].jpg
+[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Video Title [360p].jpg"; already is in target format jpg
 [hlsnative] Downloading m3u8 manifest
 [hlsnative] Total fragments: 3
-[download] Destination: {DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].mp4
+[download] Destination: {DIR}\Video Title [360p].mp4
 [download]   0.0% of ~   2.70MiB at    3.20KiB/s ETA Unknown (frag 0/3)
 [download]   0.1% of ~   2.70MiB at    3.20KiB/s ETA Unknown (frag 0/3)
 [download]   0.3% of ~   2.71MiB at    3.20KiB/s ETA Unknown (frag 0/3)
@@ -44,5 +44,5 @@
 [download]  82.7% of ~   2.89MiB at    2.27MiB/s ETA Unknown (frag 2/3)
 [download]  73.8% of ~   3.24MiB at    2.27MiB/s ETA Unknown (frag 3/3)
 [download] 100% of    2.39MiB in 00:00:00 at 9.67MiB/s
-[FixupM3u8] Fixing MPEG-TS in MP4 container of "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].mp4"
-[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].mp4"
+[FixupM3u8] Fixing MPEG-TS in MP4 container of "{DIR}\Video Title [360p].mp4"
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Video Title [360p].mp4"

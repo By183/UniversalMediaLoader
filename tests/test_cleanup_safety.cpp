@@ -418,8 +418,8 @@ void testCancelCombiningAccent(const QString &fakeEngine) {
     TEST_ASSERT(outputDir.isValid(), "temp dir");
     const QString dir = outputDir.path();
 
-    const Decoy plainNotes = plantDecoy(dir, QStringLiteral("ROSE notes.txt"), "plain E notes", true);
-    const Decoy accentLyrics = plantDecoy(dir, QStringLiteral("ROSE\u0301 lyrics.txt"), "combining accent lyrics", true);
+    const Decoy plainNotes = plantDecoy(dir, QStringLiteral("Cafe notes.txt"), "plain E notes", true);
+    const Decoy accentLyrics = plantDecoy(dir, QStringLiteral("Cafe\u0301 lyrics.txt"), "combining accent lyrics", true);
 
     ProcessRunner runner;
     RunResult res;
@@ -438,9 +438,9 @@ void testCancelCombiningAccent(const QString &fakeEngine) {
     TEST_ASSERT(waitUntil([&] { return res.finished; }), "finished signal not emitted");
     TEST_ASSERT(!res.success && res.exitCode == -1, "cancel must report exit code -1");
 
-    assertRemoved(dir, QStringLiteral("ROSE\u0301 & Bruno Mars [360p].webp"));
-    assertRemoved(dir, QStringLiteral("ROSE\u0301 & Bruno Mars [360p].mp4.part"));
-    assertRemoved(dir, QStringLiteral("ROSE\u0301 & Bruno Mars [360p].mp4.part-Frag1"));
+    assertRemoved(dir, QStringLiteral("Cafe\u0301 Song [360p].webp"));
+    assertRemoved(dir, QStringLiteral("Cafe\u0301 Song [360p].mp4.part"));
+    assertRemoved(dir, QStringLiteral("Cafe\u0301 Song [360p].mp4.part-Frag1"));
 
     assertDecoyUntouched(plainNotes);
     assertDecoyUntouched(accentLyrics);

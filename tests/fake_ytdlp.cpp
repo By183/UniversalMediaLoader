@@ -14,7 +14,7 @@
 //   exact-new                create .part for a new exact -o target, then sleep
 //   cancel-separate-streams  complete .f133.mp4, partial .f140.m4a + thumbnail, then sleep
 //   cancel-cyrillic          Cyrillic filename .part + frag + thumbnail, then sleep
-//   cancel-combining-accent  NFD combining-accent filename ("ROSE\u0301") .part + frag + thumbnail, sleep
+//   cancel-combining-accent  NFD combining-accent filename ("Cafe\u0301") .part + frag + thumbnail, sleep
 //   cancel-mixed-path        report Destination with uppercased dir and backslashes, then sleep
 //   already-downloaded-embed report existing file already downloaded, then embed thumbnail/metadata, sleep
 //   finish-preexisting-image report existing file already downloaded and existing thumbnail path, exit 0
@@ -231,7 +231,7 @@ int runScenario(const std::wstring &scenario, const std::wstring &dir,
     }
 
     if (scenario == L"cancel-combining-accent") {
-        const std::wstring base = L"ROSE\u0301 & Bruno Mars [360p]";
+        const std::wstring base = L"Cafe\u0301 Song [360p]";
         const std::wstring webp = base + L".webp";
         const std::wstring mp4 = base + L".mp4";
         const std::wstring part = mp4 + L".part";

@@ -1,14 +1,14 @@
-[twitch:vod] Extracting URL: https://www.twitch.tv/videos/2733268193
-[twitch:vod] 2733268193: Downloading stream metadata GraphQL
-[twitch:vod] 2733268193: Downloading video access_grant GraphQL
-[twitch:vod] 2733268193: Downloading m3u8 information
-[twitch:vod] 2733268193: Downloading storyboard metadata JSON
-[info] v2733268193: Downloading 1 format(s): 360p
-[info] v2733268193: Downloading 1 time ranges: 5.0-35.0
+[twitch:vod] Extracting URL: https://www.twitch.tv/videos/0000000000
+[twitch:vod] 0000000000: Downloading stream metadata GraphQL
+[twitch:vod] 0000000000: Downloading video access_grant GraphQL
+[twitch:vod] 0000000000: Downloading m3u8 information
+[twitch:vod] 0000000000: Downloading storyboard metadata JSON
+[info] v0000000000: Downloading 1 format(s): 360p
+[info] v0000000000: Downloading 1 time ranges: 5.0-35.0
 [info] Downloading video thumbnail 1 ...
-[info] Writing video thumbnail 1 to: {DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].jpg
-[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].jpg"; already is in target format jpg
-[download] Destination: {DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].mp4
+[info] Writing video thumbnail 1 to: {DIR}\Video Title [360p].jpg
+[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Video Title [360p].jpg"; already is in target format jpg
+[download] Destination: {DIR}\Video Title [360p].mp4
 [hls <at> 0000017f9167e8c0] Skip ('#EXT-X-VERSION:3')
 [hls <at> 0000017f9167e8c0] Skip ('#ID3-EQUIV-TDTG:2026-03-27T20:27:31')
 [hls <at> 0000017f9167e8c0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:0.000')
@@ -42,7 +42,7 @@ Press [q] to stop, [?] for help
 [libx264 <at> 0000017f91f3ae40] using cpu capabilities: MMX2 SSE2Fast SSSE3 SSE4.2 AVX FMA3 BMI2 AVX2
 [libx264 <at> 0000017f91f3ae40] profile High, level 3.0, 4:2:0, 8-bit
 [libx264 <at> 0000017f91f3ae40] 264 - core 164 r3192 c24e06c - H.264/MPEG-4 AVC codec - Copyleft 2003-2024 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=11 lookahead_threads=1 sliced_threads=0 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=3 b_pyramid=2 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=250 keyint_min=25 scenecut=40 intra_refresh=0 rc_lookahead=40 rc=crf mbtree=1 crf=23.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
-Output #0, mp4, to 'file:{DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].mp4.part':
+Output #0, mp4, to 'file:{DIR}\Video Title [360p].mp4.part':
 Metadata:
 encoder         : Lavf61.7.100
 Stream #0:0: Video: h264 (avc1 / 0x31637661), yuv420p(tv, progressive), 640x360, q=2-31, 30 fps, 15360 tbn
@@ -88,4 +88,4 @@ frame=  900 fps=289 q=-1.0 Lsize=    2513KiB time=00:00:29.96 bitrate= 687.0kbit
 [libx264 <at> 0000017f91f3ae40] kb/s:545.46
 [aac <at> 0000017f92850d80] Qavg: 4733.982
 [download] 100% of    2.45MiB in 00:00:04 at 556.71KiB/s
-[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].mp4"
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Video Title [360p].mp4"
