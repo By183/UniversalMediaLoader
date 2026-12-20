@@ -1,4 +1,5 @@
 #include "SidebarWidget.h"
+#include "AppVersion.h"
 #include <QDir>
 #include <QFont>
 #include <QHBoxLayout>
@@ -213,7 +214,8 @@ SidebarWidget::SidebarWidget(QWidget *parent)
     layout->addStretch();
 
     // 7. Version label at bottom
-    QLabel *versionLabel = new QLabel("v2.0.0", this);
+    QLabel *versionLabel = new QLabel(QStringLiteral("v" UML_VERSION_STR), this);
+    versionLabel->setObjectName(QStringLiteral("VersionLabel"));
     versionLabel->setAlignment(Qt::AlignCenter);
     versionLabel->setProperty("class", "MutedLabel");
     QFont verFont = versionLabel->font();

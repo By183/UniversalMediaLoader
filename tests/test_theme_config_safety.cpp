@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QPropertyAnimation>
 #include <QTemporaryDir>
 #include <cmath>
@@ -20,6 +21,7 @@
 #include <string>
 #include <vector>
 #include <windows.h>
+#include "AppVersion.h"
 #include "MainWindow.h"
 #include "SidebarWidget.h"
 #include "ToggleSwitch.h"
@@ -396,6 +398,23 @@ void testUnwritableErrorPathsPreserveExistingData() {
     }
 }
 
+void testUiVersionLabelMatchesAppVersion() {
+    TEST_ASSERT(UML_VERSION_MAJOR == 2 && UML_VERSION_MINOR == 0 && UML_VERSION_PATCH == 1,
+                "AppVersion numeric macros must be 2.0.1");
+    TEST_ASSERT(QStringLiteral(UML_VERSION_STR) == QStringLiteral("2.0.1"),
+                "UML_VERSION_STR must be 2.0.1");
+
+    QTemporaryDir tempDir;
+    TEST_ASSERT(tempDir.isValid(), "temp dir");
+    setConfigEnv(QDir(tempDir.path()).filePath(QStringLiteral("uml_config.json")));
+
+    MainWindow win;
+    QLabel *verLabel = win.findChild<QLabel *>(QStringLiteral("VersionLabel"));
+    TEST_ASSERT(verLabel != nullptr, "Sidebar VersionLabel not found");
+    TEST_ASSERT(verLabel->text() == QStringLiteral("v2.0.1"),
+                "UI version label must display v2.0.1, got: " + verLabel->text().toStdString());
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -419,6 +438,7 @@ int main(int argc, char *argv[]) {
         {"startup-missing-and-corrupted-config", testStartupMissingAndCorruptedConfig},
         {"user-toggle-atomic-save-and-restore", testUserToggleAtomicSaveAndRestore},
         {"unwritable-error-paths-preserve-existing-data", testUnwritableErrorPathsPreserveExistingData},
+        {"ui-version-label-matches-app-version", testUiVersionLabelMatchesAppVersion},
     };
 
     int passed = 0;

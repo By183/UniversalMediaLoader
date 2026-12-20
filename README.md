@@ -10,7 +10,7 @@ A polished, fast, native desktop app for downloading video and audio from YouTub
 
 </div>
 
-**Universal Media Loader** is a complete, production-ready media downloader. It fetches videos and streams from **YouTube**, **Twitch**, and **TikTok**, and extracts audio as MP3 — with a clean native Qt interface, quick startup, and a small memory footprint. Everything you need is packed into a single self-contained file.
+**Universal Media Loader** is a complete, production-ready media downloader. It fetches videos and streams from **YouTube**, **Twitch**, and **TikTok**, and extracts audio as MP3 — with a clean native Qt interface, quick startup, and a small memory footprint. Distributed as a portable folder/zip archive containing UniversalMediaLoader.exe, yt-dlp.exe, and the Qt DLLs, with ffmpeg and ffprobe embedded inside the executable.
 
 ## Download
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UniversalMediaLoader VERSION 2.0.0 LANGUAGES CXX)
+project(UniversalMediaLoader VERSION 2.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,7 +14,27 @@ set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 COMPONENTS Widgets Network REQUIRED)
 
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
+set(_UML_HAS_LOCAL_FFMPEG FALSE)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/ffmpeg.exe" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/ffprobe.exe")
+    set(_UML_HAS_LOCAL_FFMPEG TRUE)
+endif()
+option(UML_EMBED_FFMPEG "Embed ffmpeg.exe and ffprobe.exe into UniversalMediaLoader.exe via app.rc" ${_UML_HAS_LOCAL_FFMPEG})
+if(UML_EMBED_FFMPEG AND NOT _UML_HAS_LOCAL_FFMPEG)
+    message(FATAL_ERROR
+        "UML_EMBED_FFMPEG=ON requires ffmpeg/ffmpeg.exe and ffmpeg/ffprobe.exe. "
+        "Place them under ffmpeg/ or configure with -DUML_EMBED_FFMPEG=OFF.")
+endif()
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/AppVersion.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/AppVersion.h"
+    @ONLY
+)
+
+include_directories(
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}/generated
+)
 
 set(SOURCES
     src/main.cpp
@@ -57,11 +77,15 @@ target_link_libraries(UniversalMediaLoader PRIVATE Qt6::Widgets Qt6::Network)
 
 option(BUILD_TESTS "Build unit/integration tests" OFF)
 if(BUILD_TESTS)
+    enable_testing()
     add_subdirectory(tests)
 endif()
 
 if(WIN32)
-    find_program(WINDEPLOYQT_EXECUTABLE windeployqt HINTS "C:/Qt/6.7.0/msvc2019_64/bin")
+    get_filename_component(_UML_QT_BIN_DIR "${Qt6_DIR}/../../../bin" ABSOLUTE)
+    find_program(WINDEPLOYQT_EXECUTABLE windeployqt
+        HINTS "${_UML_QT_BIN_DIR}" "C:/Qt/6.7.0/msvc2019_64/bin"
+    )
     if(WINDEPLOYQT_EXECUTABLE)
         add_custom_command(TARGET UniversalMediaLoader POST_BUILD
             COMMAND ${WINDEPLOYQT_EXECUTABLE}

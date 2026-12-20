@@ -1,0 +1,37 @@
+name: Windows Build and Test
+
+on:
+  push:
+    branches: [ main, bugfix-round-1 ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6.7.0
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.7.0"
+          host: "windows"
+          target: "desktop"
+          arch: "win64_msvc2019_64"
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          cmake -S . -B build -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" -DBUILD_TESTS=ON -DBUILD_NETWORK_TESTS=OFF -DUML_EMBED_FFMPEG=OFF
+
+      - name: Build Release
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel
+
+      - name: Run deterministic tests
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release --output-on-failure -V

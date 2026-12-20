@@ -7,6 +7,10 @@ build/
 *.rar
 *.pdb
 *.obj
+*.lib
+*.exp
+*.idb
+*.tlog
 *.ilk
 *.exe
 *.dll
@@ -15,6 +19,7 @@ CMakeFiles/
 .vs/
 cmake_install.cmake
 *.vcxproj
+*.sln
 *.slnx
 *.vcxproj.filters
 *.user
@@ -36,6 +41,8 @@ tests/*_autogen/
 downloads_test/
 downloads_mp3_test/
 downloads_cyrillic_test/
+out/
+test_output/
 
 # ---- Bundled download engine binaries (fetched by EmbeddedToolsManager/EngineUpdater) ----
 /yt-dlp.exe

@@ -3,14 +3,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QDir>
-#include <QDebug>
+#include <QTemporaryDir>
 #include <iostream>
 #include "MainWindow.h"
 
-void writeTestConfig(bool isDark) {
-    QString path = QDir::homePath() + "/.uml_config.json";
+void writeTestConfig(const QString &path, const QString &downloadsDir, bool isDark) {
     QJsonObject obj;
-    obj["output_dir"] = "d:/Universal Media Loader/video_downloader/downloads_test";
+    obj["output_dir"] = downloadsDir;
     obj["is_dark"] = isDark;
     QJsonDocument doc(obj);
     QFile file(path);
@@ -21,12 +20,22 @@ void writeTestConfig(bool isDark) {
 }
 
 int main(int argc, char *argv[]) {
+    QTemporaryDir tempDir;
+    if (!tempDir.isValid()) {
+        std::cerr << "FAIL: Could not create temporary directory!" << std::endl;
+        return 1;
+    }
+
+    const QString configPath = QDir(tempDir.path()).filePath(QStringLiteral("uml_config.json"));
+    const QString downloadsDir = QDir(tempDir.path()).filePath(QStringLiteral("downloads"));
+    qputenv("UML_CONFIG_PATH", QFile::encodeName(configPath));
+
     QApplication app(argc, argv);
 
     std::cout << "=== TESTING STARTUP THEME INITIALIZATION ORDER ===" << std::endl;
 
     // 1. Test starting in DARK theme
-    writeTestConfig(true);
+    writeTestConfig(configPath, downloadsDir, true);
     {
         MainWindow winDark;
         winDark.show();
@@ -34,11 +43,11 @@ int main(int argc, char *argv[]) {
 
         bool qssHasDark = qApp->styleSheet().contains("Dark Theme Stylesheet");
         std::cout << "Test 1 (Config: is_dark = true):" << std::endl;
-        std::cout << "  • QSS Applied is Dark Theme : " << (qssHasDark ? "YES (Correct)" : "NO (BUG!)") << std::endl;
+        std::cout << "  - QSS Applied is Dark Theme : " << (qssHasDark ? "YES (Correct)" : "NO (BUG!)") << std::endl;
     }
 
     // 2. Test starting in LIGHT theme
-    writeTestConfig(false);
+    writeTestConfig(configPath, downloadsDir, false);
     {
         MainWindow winLight;
         winLight.show();
@@ -46,7 +55,7 @@ int main(int argc, char *argv[]) {
 
         bool qssHasLight = qApp->styleSheet().contains("Light Theme Stylesheet");
         std::cout << "\nTest 2 (Config: is_dark = false):" << std::endl;
-        std::cout << "  • QSS Applied is Light Theme: " << (qssHasLight ? "YES (Correct)" : "NO (BUG!)") << std::endl;
+        std::cout << "  - QSS Applied is Light Theme: " << (qssHasLight ? "YES (Correct)" : "NO (BUG!)") << std::endl;
     }
 
     std::cout << "\nSTARTUP THEME INITIALIZATION TEST: PASSED" << std::endl;

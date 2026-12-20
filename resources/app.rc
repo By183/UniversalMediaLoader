@@ -1,3 +1,38 @@
+#include <winver.h>
+#include "AppVersion.h"
+
 IDI_ICON1 ICON "icon.ico"
+
+#ifdef UML_EMBED_FFMPEG
 101 RCDATA "../ffmpeg/ffmpeg.exe"
 102 RCDATA "../ffmpeg/ffprobe.exe"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+    FILEVERSION     UML_VERSION_MAJOR,UML_VERSION_MINOR,UML_VERSION_PATCH,0
+    PRODUCTVERSION  UML_VERSION_MAJOR,UML_VERSION_MINOR,UML_VERSION_PATCH,0
+    FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+    FILEFLAGS       0x0L
+    FILEOS          VOS_NT_WINDOWS32
+    FILETYPE        VFT_APP
+    FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "By183"
+            VALUE "FileDescription",  "Universal Media Loader"
+            VALUE "FileVersion",      UML_VERSION_FILE_STR
+            VALUE "InternalName",     "UniversalMediaLoader"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 By183"
+            VALUE "OriginalFilename", "UniversalMediaLoader.exe"
+            VALUE "ProductName",      "Universal Media Loader"
+            VALUE "ProductVersion",   UML_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
