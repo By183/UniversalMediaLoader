@@ -44,6 +44,17 @@ set_tests_properties(CommandBuilderArgs PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+# Pure Win32 stand-in for yt-dlp.exe used by the offline EngineUpdater safety test
+add_executable(FakeEngineBinary fake_engine_binary.cpp)
+
+add_executable(TestEngineUpdaterSafety test_engine_updater_safety.cpp)
+target_link_libraries(TestEngineUpdaterSafety PRIVATE UmlCore)
+add_dependencies(TestEngineUpdaterSafety FakeEngineBinary)
+add_test(NAME EngineUpdaterSafety COMMAND TestEngineUpdaterSafety $<TARGET_FILE:FakeEngineBinary>)
+set_tests_properties(EngineUpdaterSafety PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 option(BUILD_NETWORK_TESTS "Build tools/tests that need the network or real URLs" OFF)
 if(BUILD_NETWORK_TESTS)
     add_executable(ManualRealCleanupRun manual_real_cleanup_run.cpp)
@@ -55,6 +66,8 @@ if(MSVC)
     target_compile_options(TestCleanupSafety PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
     target_compile_options(TestCommandBuilderArgs PRIVATE /utf-8)
+    target_compile_options(FakeEngineBinary PRIVATE /utf-8)
+    target_compile_options(TestEngineUpdaterSafety PRIVATE /utf-8)
     if(BUILD_NETWORK_TESTS)
         target_compile_options(ManualRealCleanupRun PRIVATE /utf-8)
     endif()
