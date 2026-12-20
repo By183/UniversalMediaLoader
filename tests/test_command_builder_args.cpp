@@ -42,6 +42,25 @@ struct ScopedPathEnv {
     }
 };
 
+struct ScopedAppDirEnv {
+    QByteArray oldAppDir;
+    bool hadAppDir = false;
+
+    explicit ScopedAppDirEnv(const QString &newAppDir) {
+        hadAppDir = qEnvironmentVariableIsSet("UML_APP_DIR");
+        oldAppDir = qgetenv("UML_APP_DIR");
+        qputenv("UML_APP_DIR", QFile::encodeName(newAppDir));
+    }
+
+    ~ScopedAppDirEnv() {
+        if (hadAppDir) {
+            qputenv("UML_APP_DIR", oldAppDir);
+        } else {
+            qunsetenv("UML_APP_DIR");
+        }
+    }
+};
+
 void createStubExe(const QString &dirPath, const QString &fileName) {
     QFile f(QDir(dirPath).filePath(fileName));
     TEST_ASSERT(f.open(QIODevice::WriteOnly | QIODevice::Truncate),
@@ -62,16 +81,79 @@ void checkEncodingArgs(DownloadMode mode, const char *modeName, const QString &o
 }
 
 void testJsRuntimeDetectionArgs(const QString &outDir) {
-    // 1. Stub node.exe only on PATH -> --js-runtimes node:<path> MUST be present
+    // 1a. Bundled tools/qjs.exe present + empty PATH -> --no-js-runtimes --js-runtimes quickjs:<path>
     {
+        QTemporaryDir appDir;
+        QTemporaryDir emptyBinDir;
+        TEST_ASSERT(appDir.isValid() && emptyBinDir.isValid(), "bundled qjs temp dirs");
+        TEST_ASSERT(QDir(appDir.path()).mkpath(QStringLiteral("tools")), "mkpath tools");
+        const QString toolsDir = QDir(appDir.path()).filePath(QStringLiteral("tools"));
+        createStubExe(toolsDir, QStringLiteral("qjs.exe"));
+
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(appDir.path()));
+        ScopedPathEnv pathEnv(QDir::toNativeSeparators(emptyBinDir.path()));
+
+        const QString expectedQjsPath = QDir::toNativeSeparators(
+            QFileInfo(QDir(toolsDir).filePath(QStringLiteral("qjs.exe"))).absoluteFilePath());
+        TEST_ASSERT(CommandBuilder::hasDetectedJsRuntime(), "bundled qjs.exe must be detected");
+        TEST_ASSERT(CommandBuilder::findBundledJsRuntimePath().compare(expectedQjsPath, Qt::CaseInsensitive) == 0,
+                    "unexpected bundled qjs path: got " + CommandBuilder::findBundledJsRuntimePath().toStdString());
+
+        const QStringList args = CommandBuilder::buildCommand(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw", "360p", DownloadMode::Video, outDir);
+        const int idx = args.indexOf(QStringLiteral("--js-runtimes"));
+        TEST_ASSERT(idx >= 1 && idx + 1 < args.size(), "--js-runtimes missing when bundled qjs.exe exists");
+        TEST_ASSERT(args[idx - 1] == QStringLiteral("--no-js-runtimes"),
+                    "--no-js-runtimes must precede --js-runtimes quickjs:...");
+        const QString expectedArg = QStringLiteral("quickjs:%1").arg(expectedQjsPath);
+        TEST_ASSERT(args[idx + 1].compare(expectedArg, Qt::CaseInsensitive) == 0,
+                    "unexpected --js-runtimes value for bundled qjs: got " + args[idx + 1].toStdString() +
+                    ", expected " + expectedArg.toStdString());
+    }
+
+    // 1b. Bundled tools/qjs.exe present + BOTH deno.exe and node.exe on PATH -> bundled qjs.exe STILL wins
+    {
+        QTemporaryDir appDir;
+        QTemporaryDir bothBinDir;
+        TEST_ASSERT(appDir.isValid() && bothBinDir.isValid(), "bundled vs path temp dirs");
+        TEST_ASSERT(QDir(appDir.path()).mkpath(QStringLiteral("tools")), "mkpath tools (override)");
+        const QString toolsDir = QDir(appDir.path()).filePath(QStringLiteral("tools"));
+        createStubExe(toolsDir, QStringLiteral("qjs.exe"));
+        createStubExe(bothBinDir.path(), QStringLiteral("deno.exe"));
+        createStubExe(bothBinDir.path(), QStringLiteral("node.exe"));
+
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(appDir.path()));
+        ScopedPathEnv pathEnv(QDir::toNativeSeparators(bothBinDir.path()));
+
+        TEST_ASSERT(CommandBuilder::hasDetectedJsRuntime(), "bundled qjs + path must be detected");
+        const QStringList args = CommandBuilder::buildCommand(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw", "360p", DownloadMode::Video, outDir);
+        const int idx = args.indexOf(QStringLiteral("--js-runtimes"));
+        TEST_ASSERT(idx >= 1 && idx + 1 < args.size(), "--js-runtimes missing when bundled qjs overrides PATH");
+        TEST_ASSERT(args[idx - 1] == QStringLiteral("--no-js-runtimes"),
+                    "--no-js-runtimes must precede --js-runtimes when bundled qjs overrides deno/node");
+        const QString expectedQjsPath = QDir::toNativeSeparators(
+            QFileInfo(QDir(toolsDir).filePath(QStringLiteral("qjs.exe"))).absoluteFilePath());
+        const QString expectedArg = QStringLiteral("quickjs:%1").arg(expectedQjsPath);
+        TEST_ASSERT(args[idx + 1].compare(expectedArg, Qt::CaseInsensitive) == 0,
+                    "bundled qjs must override deno/node on PATH: got " + args[idx + 1].toStdString());
+    }
+
+    // 2. Bundled tools/qjs.exe missing + stub node.exe only on PATH -> --js-runtimes node:<path> MUST be present
+    {
+        QTemporaryDir emptyAppDir;
         QTemporaryDir binDir;
-        TEST_ASSERT(binDir.isValid(), "binDir node");
+        TEST_ASSERT(emptyAppDir.isValid() && binDir.isValid(), "binDir node");
         createStubExe(binDir.path(), QStringLiteral("node.exe"));
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(emptyAppDir.path()));
         ScopedPathEnv env(QDir::toNativeSeparators(binDir.path()));
 
+        TEST_ASSERT(CommandBuilder::findBundledJsRuntimePath().isEmpty(), "no bundled qjs expected");
         TEST_ASSERT(CommandBuilder::hasDetectedJsRuntime(), "node.exe must be detected");
         const QStringList args = CommandBuilder::buildCommand(
             "https://www.youtube.com/watch?v=jNQXAC9IVRw", "360p", DownloadMode::Video, outDir);
+        TEST_ASSERT(!args.contains(QStringLiteral("--no-js-runtimes")),
+                    "--no-js-runtimes must not be passed for node fallback");
         const int idx = args.indexOf(QStringLiteral("--js-runtimes"));
         TEST_ASSERT(idx >= 0 && idx + 1 < args.size(), "--js-runtimes missing when node.exe is on PATH");
         const QString val = args[idx + 1];
@@ -82,39 +164,49 @@ void testJsRuntimeDetectionArgs(const QString &outDir) {
                     ", expected " + expected.toStdString());
     }
 
-    // 2. Empty PATH (neither node nor deno) -> --js-runtimes MUST be absent
+    // 3. Bundled tools/qjs.exe missing + empty PATH (neither node nor deno) -> --js-runtimes MUST be absent
     {
+        QTemporaryDir emptyAppDir;
         QTemporaryDir emptyBinDir;
-        TEST_ASSERT(emptyBinDir.isValid(), "emptyBinDir");
+        TEST_ASSERT(emptyAppDir.isValid() && emptyBinDir.isValid(), "emptyBinDir");
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(emptyAppDir.path()));
         ScopedPathEnv env(QDir::toNativeSeparators(emptyBinDir.path()));
 
         TEST_ASSERT(!CommandBuilder::hasDetectedJsRuntime(), "no runtime should be detected on empty PATH");
         const QStringList args = CommandBuilder::buildCommand(
             "https://www.youtube.com/watch?v=jNQXAC9IVRw", "360p", DownloadMode::Video, outDir);
+        TEST_ASSERT(!args.contains(QStringLiteral("--no-js-runtimes")),
+                    "--no-js-runtimes must be absent when no runtime is available");
         TEST_ASSERT(!args.contains(QStringLiteral("--js-runtimes")),
-                    "--js-runtimes must be absent when neither node nor deno is on PATH");
+                    "--js-runtimes must be absent when neither bundled qjs nor node/deno is available");
     }
 
-    // 3a. Stub deno.exe only on PATH -> rely on yt-dlp default (flag absent, runtime detected)
+    // 4a. Bundled tools/qjs.exe missing + stub deno.exe only on PATH -> rely on yt-dlp default (flag absent)
     {
+        QTemporaryDir emptyAppDir;
         QTemporaryDir denoDir;
-        TEST_ASSERT(denoDir.isValid(), "denoDir");
+        TEST_ASSERT(emptyAppDir.isValid() && denoDir.isValid(), "denoDir");
         createStubExe(denoDir.path(), QStringLiteral("deno.exe"));
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(emptyAppDir.path()));
         ScopedPathEnv env(QDir::toNativeSeparators(denoDir.path()));
 
         TEST_ASSERT(CommandBuilder::hasDetectedJsRuntime(), "deno.exe must be detected");
         const QStringList args = CommandBuilder::buildCommand(
             "https://www.youtube.com/watch?v=jNQXAC9IVRw", "360p", DownloadMode::Video, outDir);
+        TEST_ASSERT(!args.contains(QStringLiteral("--no-js-runtimes")),
+                    "--no-js-runtimes must be absent when falling back to deno.exe on PATH");
         TEST_ASSERT(!args.contains(QStringLiteral("--js-runtimes")),
                     "--js-runtimes must be absent when deno.exe is on PATH");
     }
 
-    // 3b. Both deno.exe and node.exe on PATH -> deno wins, rely on yt-dlp default (flag absent)
+    // 4b. Bundled tools/qjs.exe missing + both deno.exe and node.exe on PATH -> deno wins (flag absent)
     {
+        QTemporaryDir emptyAppDir;
         QTemporaryDir bothDir;
-        TEST_ASSERT(bothDir.isValid(), "bothDir");
+        TEST_ASSERT(emptyAppDir.isValid() && bothDir.isValid(), "bothDir");
         createStubExe(bothDir.path(), QStringLiteral("deno.exe"));
         createStubExe(bothDir.path(), QStringLiteral("node.exe"));
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(emptyAppDir.path()));
         ScopedPathEnv env(QDir::toNativeSeparators(bothDir.path()));
 
         TEST_ASSERT(CommandBuilder::hasDetectedJsRuntime(), "deno+node must be detected");
@@ -153,12 +245,14 @@ QStringList runFakeScenario(const QString &fakeExe, const QString &scenario, con
 }
 
 void testFriendlyJsRuntimeHint(const QString &fakeExe) {
-    // 4. Fake yt-dlp prints the English JS runtime warning twice + 403 -> raw warning hidden,
-    //    friendly Russian line appears EXACTLY ONCE.
+    // 5a. Fake yt-dlp prints the English JS runtime warning twice + 403 -> raw warning hidden,
+    //     friendly Russian line appears EXACTLY ONCE.
     {
         QTemporaryDir outDir;
+        QTemporaryDir emptyAppDir;
         QTemporaryDir emptyBinDir;
-        TEST_ASSERT(outDir.isValid() && emptyBinDir.isValid(), "temp dirs for warning test");
+        TEST_ASSERT(outDir.isValid() && emptyAppDir.isValid() && emptyBinDir.isValid(), "temp dirs for warning test");
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(emptyAppDir.path()));
         ScopedPathEnv env(QDir::toNativeSeparators(emptyBinDir.path()));
 
         const QStringList logs = runFakeScenario(fakeExe, QStringLiteral("js-runtime-warning-twice"), outDir.path());
@@ -177,11 +271,13 @@ void testFriendlyJsRuntimeHint(const QString &fakeExe) {
                     "friendly Russian hint must appear exactly once, got " + std::to_string(friendlyCount));
     }
 
-    // 5a. YouTube HTTP 403 without the warning line and without Node/Deno -> friendly hint appears once
+    // 5b. YouTube HTTP 403 without the warning line and without any runtime -> friendly hint appears once
     {
         QTemporaryDir outDir;
+        QTemporaryDir emptyAppDir;
         QTemporaryDir emptyBinDir;
-        TEST_ASSERT(outDir.isValid() && emptyBinDir.isValid(), "temp dirs for 403 no-runtime test");
+        TEST_ASSERT(outDir.isValid() && emptyAppDir.isValid() && emptyBinDir.isValid(), "temp dirs for 403 no-runtime test");
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(emptyAppDir.path()));
         ScopedPathEnv env(QDir::toNativeSeparators(emptyBinDir.path()));
 
         const QStringList logs = runFakeScenario(fakeExe, QStringLiteral("youtube-403-no-warning"), outDir.path());
@@ -196,12 +292,37 @@ void testFriendlyJsRuntimeHint(const QString &fakeExe) {
                     std::to_string(friendlyCount));
     }
 
-    // 5b. YouTube HTTP 403 without the warning line when node.exe IS on PATH -> friendly hint NOT emitted
+    // 5c. YouTube HTTP 403 without the warning line when bundled tools/qjs.exe IS present (empty PATH) -> NOT emitted
     {
         QTemporaryDir outDir;
+        QTemporaryDir appDir;
+        QTemporaryDir emptyBinDir;
+        TEST_ASSERT(outDir.isValid() && appDir.isValid() && emptyBinDir.isValid(), "temp dirs for 403 with-bundled-qjs test");
+        TEST_ASSERT(QDir(appDir.path()).mkpath(QStringLiteral("tools")), "mkpath tools for 403 test");
+        createStubExe(QDir(appDir.path()).filePath(QStringLiteral("tools")), QStringLiteral("qjs.exe"));
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(appDir.path()));
+        ScopedPathEnv env(QDir::toNativeSeparators(emptyBinDir.path()));
+
+        const QStringList logs = runFakeScenario(fakeExe, QStringLiteral("youtube-403-no-warning"), outDir.path());
+        int friendlyCount = 0;
+        for (const QString &l : logs) {
+            if (l == kExpectedHint) {
+                friendlyCount++;
+            }
+        }
+        TEST_ASSERT(friendlyCount == 0,
+                    "friendly hint must NOT appear on 403 when bundled tools/qjs.exe is present, got " +
+                    std::to_string(friendlyCount));
+    }
+
+    // 5d. YouTube HTTP 403 without the warning line when node.exe IS on PATH -> friendly hint NOT emitted
+    {
+        QTemporaryDir outDir;
+        QTemporaryDir emptyAppDir;
         QTemporaryDir nodeBinDir;
-        TEST_ASSERT(outDir.isValid() && nodeBinDir.isValid(), "temp dirs for 403 with-node test");
+        TEST_ASSERT(outDir.isValid() && emptyAppDir.isValid() && nodeBinDir.isValid(), "temp dirs for 403 with-node test");
         createStubExe(nodeBinDir.path(), QStringLiteral("node.exe"));
+        ScopedAppDirEnv appEnv(QDir::toNativeSeparators(emptyAppDir.path()));
         ScopedPathEnv env(QDir::toNativeSeparators(nodeBinDir.path()));
 
         const QStringList logs = runFakeScenario(fakeExe, QStringLiteral("youtube-403-no-warning"), outDir.path());

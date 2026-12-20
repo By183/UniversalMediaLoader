@@ -48,6 +48,7 @@ test_output/
 /yt-dlp.exe
 /yt-dlp.exe.*
 /ffmpeg/
+/tools/
 /app_icon.ico
 /icon.ico
 

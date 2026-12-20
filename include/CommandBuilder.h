@@ -17,6 +17,7 @@ public:
 
     static QString findYtDlpCmd();
     static QString findFfmpegDir();
+    static QString findBundledJsRuntimePath();
     static bool hasDetectedJsRuntime();
     static QString jsRuntimeArgValue();
 

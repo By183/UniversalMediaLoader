@@ -5,9 +5,10 @@
 .DESCRIPTION
     Performs a clean Release CMake build with embedded ffmpeg/ffprobe, runs deterministic CTest
     suites, stages UniversalMediaLoader.exe with windeployqt, copies the exact required VC++ CRT
-    DLLs, downloads and SHA-256-verifies official yt-dlp.exe against SHA2-256SUMS, includes the
-    licenses/ directory, verifies PE import closure (if dumpbin.exe is available), and packs the
-    final UniversalMediaLoader-v<version>-win64.zip archive.
+    DLLs, downloads and SHA-256-verifies official yt-dlp.exe against SHA2-256SUMS and QuickJS-NG
+    (tools\qjs.exe) against the official GitHub release SHA-256 digest, includes the licenses/
+    directory, verifies PE import closure (if dumpbin.exe is available), and packs the final
+    UniversalMediaLoader-v<version>-win64.zip archive.
 
 .PARAMETER QtDir
     Path to the Qt 6 MSVC prefix (e.g. C:\Qt\6.7.0\msvc2019_64). Falls back to CMAKE_PREFIX_PATH
@@ -27,6 +28,9 @@
 .PARAMETER YtDlpTag
     yt-dlp GitHub release tag to bundle (default: "latest").
 
+.PARAMETER QuickJsNgTag
+    QuickJS-NG GitHub release tag to bundle as tools\qjs.exe (default: "v0.18.0").
+
 .PARAMETER SkipTests
     Skip running ctest after building (default: false; tests run by default).
 #>
@@ -37,6 +41,7 @@ param(
     [string]$OutputDir = "",
     [string]$VcRedistDir = "",
     [string]$YtDlpTag = "latest",
+    [string]$QuickJsNgTag = "v0.18.0",
     [switch]$SkipTests
 )
 
@@ -263,10 +268,61 @@ try {
     if (Test-Path $dlTemp) { Remove-Item -Recurse -Force $dlTemp }
 }
 
-Write-Host "=== 6. Copy Third-Party Licenses ==="
+Write-Host "=== 6. Download & Verify Official QuickJS-NG Runtime (tools\qjs.exe) ==="
+$qjsRelUrl = if ($QuickJsNgTag -eq "latest") {
+    "https://api.github.com/repos/quickjs-ng/quickjs/releases/latest"
+} else {
+    "https://api.github.com/repos/quickjs-ng/quickjs/releases/tags/$QuickJsNgTag"
+}
+$qjsReleaseInfo = Invoke-RestMethod -Uri $qjsRelUrl -Headers $ghHeaders
+$resolvedQjsTag = $qjsReleaseInfo.tag_name
+if (-not $resolvedQjsTag) { throw "Failed to resolve QuickJS-NG release tag from $qjsRelUrl" }
+
+$qjsAsset = $qjsReleaseInfo.assets | Where-Object { $_.name -eq "qjs-windows-x86_64.exe" } | Select-Object -First 1
+if (-not $qjsAsset) {
+    throw "qjs-windows-x86_64.exe asset not found in QuickJS-NG release $resolvedQjsTag"
+}
+if (-not $qjsAsset.digest -or $qjsAsset.digest -notmatch '^sha256:([0-9a-fA-F]{64})$') {
+    throw "Published SHA-256 digest missing or invalid for qjs-windows-x86_64.exe in release $resolvedQjsTag"
+}
+$expectedQjsSha = $Matches[1].ToLower()
+if ($resolvedQjsTag -eq "v0.18.0") {
+    $pinnedQjsSha = "ff03398d74ea6e6bd3a8e58058f7003225abcac229d7d57775b7aaae812a49c7"
+    if ($expectedQjsSha -ne $pinnedQjsSha) {
+        throw "QuickJS-NG v0.18.0 published digest mismatch against pinned checksum! api=$expectedQjsSha pinned=$pinnedQjsSha"
+    }
+}
+
+$qjsDlTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("stagec_pkg_qjs_" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force $qjsDlTemp | Out-Null
+try {
+    $qjsBinTemp = Join-Path $qjsDlTemp "qjs.exe"
+    Invoke-WebRequest -UseBasicParsing -Headers $ghHeaders `
+        -Uri $qjsAsset.browser_download_url `
+        -OutFile $qjsBinTemp
+
+    $actualQjsSha = (Get-FileHash $qjsBinTemp -Algorithm SHA256).Hash.ToLower()
+    if ($actualQjsSha -ne $expectedQjsSha) {
+        throw "QuickJS-NG qjs.exe SHA-256 mismatch! expected=$expectedQjsSha actual=$actualQjsSha"
+    }
+    $qjsVer = (& $qjsBinTemp --version).Trim()
+    $expectedQjsVer = $resolvedQjsTag.TrimStart('v')
+    if ($LASTEXITCODE -ne 0 -or $qjsVer -ne $expectedQjsVer) {
+        throw "QuickJS-NG qjs.exe --version mismatch (exit=$LASTEXITCODE, version='$qjsVer', expected='$expectedQjsVer')"
+    }
+    $StageToolsDir = Join-Path $StageDir "tools"
+    New-Item -ItemType Directory -Force $StageToolsDir | Out-Null
+    Copy-Item $qjsBinTemp (Join-Path $StageToolsDir "qjs.exe")
+    $qjsSize = (Get-Item (Join-Path $StageToolsDir "qjs.exe")).Length
+    Write-Host ("  Verified tools\qjs.exe (QuickJS-NG {0}, {1} B, SHA-256: {2})" -f $qjsVer, $qjsSize, $actualQjsSha)
+} finally {
+    if (Test-Path $qjsDlTemp) { Remove-Item -Recurse -Force $qjsDlTemp }
+}
+
+Write-Host "=== 7. Copy Third-Party Licenses ==="
 Copy-Item $LicensesSrc (Join-Path $StageDir "licenses") -Recurse -Force
 
-Write-Host "=== 7. Audit Staging Folder & PE Import Closure ==="
+Write-Host "=== 8. Audit Staging Folder & PE Import Closure ==="
 $forbiddenPatterns = @("*.pdb", "*.lib", "*.exp", "*.ilk", "*.obj", "Test*.exe", "Fake*.exe", "*.tmp", "*.download", "*.bak*")
 $forbidden = @(Get-ChildItem $StageDir -Recurse -File -Include $forbiddenPatterns)
 if ($forbidden.Count -gt 0) {
@@ -305,7 +361,7 @@ if ($dumpbin) {
     Write-Warning "dumpbin.exe not found; skipped PE import closure check."
 }
 
-Write-Host "=== 8. Create Release Archive ==="
+Write-Host "=== 9. Create Release Archive ==="
 Compress-Archive -Path $StageDir -DestinationPath $ZipPath -CompressionLevel Optimal -Force
 $zipItem = Get-Item $ZipPath
 $zipHash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash

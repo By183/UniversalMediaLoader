@@ -70,7 +70,31 @@ QString CommandBuilder::findFfmpegDir() {
     return QString();
 }
 
+static QString resolveApplicationDir() {
+    const QString overrideDir = qEnvironmentVariable("UML_APP_DIR").trimmed();
+    if (!overrideDir.isEmpty()) {
+        return overrideDir;
+    }
+    return QCoreApplication::applicationDirPath();
+}
+
+QString CommandBuilder::findBundledJsRuntimePath() {
+    const QString appDir = resolveApplicationDir();
+    if (appDir.isEmpty()) {
+        return QString();
+    }
+    const QString bundledQjs = QDir(appDir).filePath(QStringLiteral("tools/qjs.exe"));
+    const QFileInfo fi(bundledQjs);
+    if (fi.exists() && fi.isFile()) {
+        return QDir::toNativeSeparators(fi.absoluteFilePath());
+    }
+    return QString();
+}
+
 bool CommandBuilder::hasDetectedJsRuntime() {
+    if (!findBundledJsRuntimePath().isEmpty()) {
+        return true;
+    }
     if (!QStandardPaths::findExecutable(QStringLiteral("deno")).isEmpty()) {
         return true;
     }
@@ -78,7 +102,12 @@ bool CommandBuilder::hasDetectedJsRuntime() {
 }
 
 QString CommandBuilder::jsRuntimeArgValue() {
-    // yt-dlp enables deno by default; pass --js-runtimes only when deno is absent and node is found.
+    // 1. Prefer the bundled QuickJS-NG runtime shipped next to UniversalMediaLoader.exe (tools/qjs.exe).
+    const QString bundledQjs = findBundledJsRuntimePath();
+    if (!bundledQjs.isEmpty()) {
+        return QStringLiteral("quickjs:%1").arg(bundledQjs);
+    }
+    // 2. Fall back to Deno or Node.js on PATH (yt-dlp enables deno by default).
     if (!QStandardPaths::findExecutable(QStringLiteral("deno")).isEmpty()) {
         return QString();
     }
@@ -110,6 +139,11 @@ QStringList CommandBuilder::buildCommand(
     args << "--encoding" << "utf-8";
     const QString jsRuntime = jsRuntimeArgValue();
     if (!jsRuntime.isEmpty()) {
+        if (jsRuntime.startsWith(QStringLiteral("quickjs:"), Qt::CaseInsensitive)) {
+            // yt-dlp enables "deno" by default at higher priority than "quickjs"; clear defaults
+            // first so the bundled QuickJS-NG runtime is preferred even if deno is on PATH.
+            args << "--no-js-runtimes";
+        }
         args << "--js-runtimes" << jsRuntime;
     }
     args << "--user-agent" << "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
