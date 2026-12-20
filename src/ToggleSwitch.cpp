@@ -34,7 +34,7 @@ QSize ToggleSwitch::sizeHint() const {
         return QSize(trackW, trackH);
     }
     QFontMetrics fm(font());
-    int textW = fm.horizontalAdvance(text());
+    int textW = fm.horizontalAdvance(text()) + 8;
     return QSize(trackW + 10 + textW, qMax(trackH, fm.height()));
 }
 

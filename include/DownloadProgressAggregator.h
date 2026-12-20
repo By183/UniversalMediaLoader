@@ -32,6 +32,7 @@ private:
     double m_cropEndSeconds;
     double m_cropDurationSeconds;
     bool m_isAudioOnly;
+    bool m_isTwitchContext;
 };
 
 #endif // DOWNLOADPROGRESSAGGREGATOR_H

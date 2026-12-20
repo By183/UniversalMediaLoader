@@ -35,7 +35,7 @@ struct ParsedProgress {
 
 class ProgressParser {
 public:
-    static ParsedProgress parseLine(const QString &line);
+    static ParsedProgress parseLine(const QString &line, bool isTwitchContext = false);
 };
 
 #endif // PROGRESSPARSER_H

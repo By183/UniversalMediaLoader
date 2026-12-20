@@ -91,6 +91,11 @@ QStringList CommandBuilder::buildCommand(
     args << "--add-header" << "Sec-Fetch-Mode: navigate";
 
     bool isTikTok = url.contains("tiktok", Qt::CaseInsensitive);
+    bool isTwitch = url.contains("twitch", Qt::CaseInsensitive);
+
+    if (isTwitch) {
+        args << "--concurrent-fragments" << "10";
+    }
 
     if (mode == DownloadMode::Thumbnail) {
         args << "--write-thumbnail";

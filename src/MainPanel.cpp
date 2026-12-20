@@ -95,8 +95,8 @@ MainPanel::MainPanel(QWidget *parent)
         emit downloadRequested(DownloadMode::Thumbnail);
     });
 
-    qaLayout->addWidget(m_qualityCombo, 1);
-    qaLayout->addWidget(m_thumbnailBtn, 2);
+    qaLayout->addWidget(m_qualityCombo, 0);
+    qaLayout->addWidget(m_thumbnailBtn, 0);
 
     m_audioOnlyBtn = new QPushButton("🎵 Скачать звук (MP3)", this);
     m_audioOnlyBtn->setObjectName("AudioOnlyButton");
@@ -105,7 +105,8 @@ MainPanel::MainPanel(QWidget *parent)
     connect(m_audioOnlyBtn, &QPushButton::clicked, this, [this]() {
         emit downloadRequested(DownloadMode::Audio);
     });
-    qaLayout->addWidget(m_audioOnlyBtn, 2);
+    qaLayout->addStretch();
+    qaLayout->addWidget(m_audioOnlyBtn, 0);
 
     mainLayout->addLayout(qaLayout);
 
@@ -114,7 +115,7 @@ MainPanel::MainPanel(QWidget *parent)
     actionLayout->setSpacing(12);
 
     m_downloadBtn = new QPushButton("⬇  Скачать Видео", this);
-    m_downloadBtn->setObjectName("DownloadVideoButton");
+    m_downloadBtn->setObjectName("DownloadButton");
     m_downloadBtn->setFixedHeight(48);
     m_downloadBtn->setCursor(Qt::PointingHandCursor);
     connect(m_downloadBtn, &QPushButton::clicked, this, [this]() {

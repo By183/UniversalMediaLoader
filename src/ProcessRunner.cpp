@@ -68,7 +68,7 @@ static bool tryRemoveFileWithRetry(const QString &filePath) {
 }
 
 ProcessRunner::ProcessRunner(QObject *parent)
-    : QObject(parent), m_process(new QProcess(this)), m_jobObject(nullptr), m_isPaused(false), m_isCancelled(false), m_isThumbnailMode(false)
+    : QObject(parent), m_process(new QProcess(this)), m_jobObject(nullptr), m_isPaused(false), m_isCancelled(false), m_isThumbnailMode(false), m_isPlaylist(false)
 {
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
 
@@ -105,6 +105,10 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     m_isPaused = false;
     m_isCancelled = false;
     m_isThumbnailMode = args.contains("--skip-download");
+    m_isPlaylist = false;
+    m_currentPlaylistItemStartTime = QDateTime();
+    m_currentPlaylistItemFiles.clear();
+    m_currentPlaylistItemBaseNames.clear();
     m_aggregator.reset();
 
     bool isAudioOnly = args.contains("-x") || args.contains("--audio-format");
@@ -274,47 +278,81 @@ void ProcessRunner::cleanupTempFiles() {
 
     QSet<QString> filesToDelete;
 
-    QStringList filters = {"*.part", "*.ytdl", "*.temp", "*.Frag*", "*.f[0-9]*"};
-    for (const QString &filter : filters) {
-        QFileInfoList files = dir.entryInfoList(QStringList() << filter, QDir::Files);
-        for (const QFileInfo &fileInfo : files) {
-            // NEVER delete preview files explicitly downloaded by the user
-            if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
-                continue;
+    if (m_isPlaylist) {
+        // PLAYLIST CANCEL CLEANUP: Delete ONLY files associated with the currently in-progress item
+        QStringList filters = {"*.part", "*.ytdl", "*.temp", "*.Frag*", "*.f[0-9]*"};
+        for (const QString &filter : filters) {
+            QFileInfoList files = dir.entryInfoList(QStringList() << filter, QDir::Files);
+            for (const QFileInfo &fileInfo : files) {
+                if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
+                    continue;
+                }
+                if (m_currentPlaylistItemStartTime.isValid() && fileInfo.lastModified() >= m_currentPlaylistItemStartTime.addSecs(-15)) {
+                    filesToDelete.insert(fileInfo.absoluteFilePath());
+                }
             }
-            filesToDelete.insert(fileInfo.absoluteFilePath());
         }
-    }
 
-    QSet<QString> candidatePaths = m_createdFiles;
-    if (!m_targetFilePath.isEmpty()) candidatePaths.insert(m_targetFilePath);
-
-    for (const QString &cPath : candidatePaths) {
-        QFileInfo cInfo(cPath);
-        QString baseName = cInfo.completeBaseName();
-        int dotIdx = baseName.indexOf('.');
-        if (dotIdx > 0) {
-            baseName = baseName.left(dotIdx);
+        for (const QString &cPath : m_currentPlaylistItemFiles) {
+            if (QFile::exists(cPath)) {
+                filesToDelete.insert(cPath);
+            }
         }
-        if (!baseName.isEmpty() && baseName.length() >= 2) {
-            QFileInfoList matchedFiles = dir.entryInfoList(QStringList() << (baseName + "*"), QDir::Files);
+
+        for (const QString &bName : m_currentPlaylistItemBaseNames) {
+            QFileInfoList matchedFiles = dir.entryInfoList(QStringList() << (bName + "*"), QDir::Files);
             for (const QFileInfo &fileInfo : matchedFiles) {
+                if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
+                    continue;
+                }
+                if (m_currentPlaylistItemStartTime.isValid() && fileInfo.lastModified() >= m_currentPlaylistItemStartTime.addSecs(-15)) {
+                    filesToDelete.insert(fileInfo.absoluteFilePath());
+                }
+            }
+        }
+    } else {
+        // SINGLE MEDIA CANCEL CLEANUP: Delete temporary/partial files for the single session
+        QStringList filters = {"*.part", "*.ytdl", "*.temp", "*.Frag*", "*.f[0-9]*"};
+        for (const QString &filter : filters) {
+            QFileInfoList files = dir.entryInfoList(QStringList() << filter, QDir::Files);
+            for (const QFileInfo &fileInfo : files) {
                 if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
                     continue;
                 }
                 filesToDelete.insert(fileInfo.absoluteFilePath());
             }
         }
-    }
 
-    if (m_startTime.isValid()) {
-        QFileInfoList allFiles = dir.entryInfoList(QDir::Files);
-        for (const QFileInfo &fileInfo : allFiles) {
-            if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
-                continue;
+        QSet<QString> candidatePaths = m_createdFiles;
+        if (!m_targetFilePath.isEmpty()) candidatePaths.insert(m_targetFilePath);
+
+        for (const QString &cPath : candidatePaths) {
+            QFileInfo cInfo(cPath);
+            QString baseName = cInfo.completeBaseName();
+            int dotIdx = baseName.indexOf('.');
+            if (dotIdx > 0) {
+                baseName = baseName.left(dotIdx);
             }
-            if (fileInfo.lastModified() >= m_startTime.addSecs(-15)) {
-                filesToDelete.insert(fileInfo.absoluteFilePath());
+            if (!baseName.isEmpty() && baseName.length() >= 2) {
+                QFileInfoList matchedFiles = dir.entryInfoList(QStringList() << (baseName + "*"), QDir::Files);
+                for (const QFileInfo &fileInfo : matchedFiles) {
+                    if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
+                        continue;
+                    }
+                    filesToDelete.insert(fileInfo.absoluteFilePath());
+                }
+            }
+        }
+
+        if (m_startTime.isValid()) {
+            QFileInfoList allFiles = dir.entryInfoList(QDir::Files);
+            for (const QFileInfo &fileInfo : allFiles) {
+                if (fileInfo.fileName().contains("_preview", Qt::CaseInsensitive)) {
+                    continue;
+                }
+                if (fileInfo.lastModified() >= m_startTime.addSecs(-15)) {
+                    filesToDelete.insert(fileInfo.absoluteFilePath());
+                }
             }
         }
     }
@@ -351,6 +389,15 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
 
         if (line.isEmpty()) continue;
 
+        static QRegularExpression rxPlayItem(R"(\[download\]\s+Downloading\s+(?:video|item|file)\s+(\d+)\s+of\s+(\d+))", QRegularExpression::CaseInsensitiveOption);
+        QRegularExpressionMatch playMatch = rxPlayItem.match(line);
+        if (playMatch.hasMatch()) {
+            m_isPlaylist = true;
+            m_currentPlaylistItemStartTime = QDateTime::currentDateTime();
+            m_currentPlaylistItemFiles.clear();
+            m_currentPlaylistItemBaseNames.clear();
+        }
+
         ParsedProgress progress = m_aggregator.processLine(line);
 
         if (progress.type == ProgressType::IgnoredLine) {
@@ -362,6 +409,20 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
         if (!progress.destinationFile.isEmpty()) {
             m_targetFilePath = progress.destinationFile;
             m_createdFiles.insert(progress.destinationFile);
+
+            m_currentPlaylistItemFiles.insert(progress.destinationFile);
+            QFileInfo cInfo(progress.destinationFile);
+            QString bName = cInfo.completeBaseName();
+            int dotIdx = bName.indexOf('.');
+            if (dotIdx > 0) {
+                bName = bName.left(dotIdx);
+            }
+            if (!bName.isEmpty() && bName.length() >= 2) {
+                m_currentPlaylistItemBaseNames.insert(bName);
+            }
+            if (!m_currentPlaylistItemStartTime.isValid()) {
+                m_currentPlaylistItemStartTime = QDateTime::currentDateTime();
+            }
         }
 
         if (isErrorStream && !progress.isError && progress.type == ProgressType::GenericInfo) {

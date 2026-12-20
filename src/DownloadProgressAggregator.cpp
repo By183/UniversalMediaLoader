@@ -53,6 +53,7 @@ void DownloadProgressAggregator::reset() {
     m_cropEndSeconds = -1.0;
     m_cropDurationSeconds = -1.0;
     m_isAudioOnly = false;
+    m_isTwitchContext = false;
 }
 
 void DownloadProgressAggregator::setCropRange(double startSecs, double endSecs) {
@@ -103,7 +104,10 @@ QString DownloadProgressAggregator::formatBytes(double bytes) {
 }
 
 ParsedProgress DownloadProgressAggregator::processLine(const QString &line) {
-    ParsedProgress parsed = ProgressParser::parseLine(line);
+    if (line.contains("[twitch", Qt::CaseInsensitive)) {
+        m_isTwitchContext = true;
+    }
+    ParsedProgress parsed = ProgressParser::parseLine(line, m_isTwitchContext);
 
     // 1. Track crop range from yt-dlp time ranges output: [info] ... Downloading 1 time ranges: 15.0-105.0 or 300.0-inf
     static QRegularExpression rxTimeRanges(R"(Downloading\s+\d+\s+time\s+ranges:\s*(\d+(?:\.\d+)?)-(\S+))", QRegularExpression::CaseInsensitiveOption);

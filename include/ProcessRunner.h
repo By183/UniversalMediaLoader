@@ -56,6 +56,10 @@ private:
     bool m_isPaused;
     bool m_isCancelled;
     bool m_isThumbnailMode;
+    bool m_isPlaylist;
+    QDateTime m_currentPlaylistItemStartTime;
+    QSet<QString> m_currentPlaylistItemFiles;
+    QSet<QString> m_currentPlaylistItemBaseNames;
     DownloadProgressAggregator m_aggregator;
 };
 

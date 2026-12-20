@@ -3,7 +3,7 @@
 #include <QFileInfo>
 #include <QtMath>
 
-ParsedProgress ProgressParser::parseLine(const QString &line) {
+ParsedProgress ProgressParser::parseLine(const QString &line, bool isTwitchContext) {
     ParsedProgress result;
     QString trimmed = line.trimmed();
     if (trimmed.isEmpty()) {
@@ -14,8 +14,17 @@ ParsedProgress ProgressParser::parseLine(const QString &line) {
     if (trimmed.startsWith("ERROR:", Qt::CaseInsensitive) || trimmed.contains(" ERROR: ")) {
         result.type = ProgressType::Error;
         result.isError = true;
-        if (trimmed.contains("is not a valid URL", Qt::CaseInsensitive) ||
-            trimmed.contains("Unsupported URL", Qt::CaseInsensitive))
+
+        bool isTwitchError = isTwitchContext || trimmed.contains("[twitch", Qt::CaseInsensitive);
+
+        if (isTwitchError && (trimmed.contains("NoneType", Qt::CaseInsensitive) ||
+                              trimmed.contains("not subscriptable", Qt::CaseInsensitive) ||
+                              (trimmed.contains("Video ", Qt::CaseInsensitive) && trimmed.contains("does not exist", Qt::CaseInsensitive))))
+        {
+            result.statusMessage = "🔒  Стрим недоступен или удалён — VOD больше не существует на Twitch";
+        }
+        else if (trimmed.contains("is not a valid URL", Qt::CaseInsensitive) ||
+                 trimmed.contains("Unsupported URL", Qt::CaseInsensitive))
         {
             result.statusMessage = "❌  Не удалось распознать ссылку — убедитесь, что вставили правильный адрес";
         }
@@ -147,7 +156,7 @@ ParsedProgress ProgressParser::parseLine(const QString &line) {
     }
 
     // 6. Destination file
-    static QRegularExpression rxDest(R"(\[download\]\s+Destination:\s+(.+))");
+    static QRegularExpression rxDest(R"((?:\[download\]|\[ExtractAudio\])\s+Destination:\s+(.+))", QRegularExpression::CaseInsensitiveOption);
     match = rxDest.match(trimmed);
     if (match.hasMatch()) {
         result.type = ProgressType::Destination;
@@ -157,10 +166,29 @@ ParsedProgress ProgressParser::parseLine(const QString &line) {
     }
 
     // 7. Merger / Postprocessing
-    if (trimmed.contains("[Merger]", Qt::CaseInsensitive) || trimmed.contains("Merging formats", Qt::CaseInsensitive)) {
+    static QRegularExpression rxMergerDest("\\[Merger\\]\\s+Merging\\s+formats\\s+into\\s+\"([^\"]+)\"", QRegularExpression::CaseInsensitiveOption);
+    match = rxMergerDest.match(trimmed);
+    if (match.hasMatch()) {
         result.type = ProgressType::Merger;
+        result.destinationFile = match.captured(1).trimmed();
         result.isIndeterminate = true;
         result.statusMessage = "🎬  Объединение видео и аудио потоков...";
+        return result;
+    }
+    if (trimmed.contains("[Merger]", Qt::CaseInsensitive) ||
+        trimmed.contains("[FixupM3u8]", Qt::CaseInsensitive) ||
+        trimmed.contains("[FixupStretched]", Qt::CaseInsensitive) ||
+        trimmed.contains("[Fixup]", Qt::CaseInsensitive) ||
+        trimmed.contains("[VideoConvertor]", Qt::CaseInsensitive) ||
+        trimmed.contains("[ffmpeg]", Qt::CaseInsensitive) ||
+        trimmed.contains("Merging formats", Qt::CaseInsensitive) ||
+        trimmed.contains("Fixing MPEG-TS", Qt::CaseInsensitive) ||
+        trimmed.contains("Fixing container", Qt::CaseInsensitive) ||
+        trimmed.contains("Converting video", Qt::CaseInsensitive))
+    {
+        result.type = ProgressType::Merger;
+        result.isIndeterminate = true;
+        result.statusMessage = "🎬  Объединение и обработка медиафайла...";
         return result;
     }
 
