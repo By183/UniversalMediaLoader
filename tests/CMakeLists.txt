@@ -37,6 +37,13 @@ set_tests_properties(ProgressPassthrough PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestProgressMonotonicity test_progress_monotonicity.cpp)
+target_link_libraries(TestProgressMonotonicity PRIVATE UmlCore)
+add_test(NAME ProgressMonotonicity COMMAND TestProgressMonotonicity)
+set_tests_properties(ProgressMonotonicity PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 add_executable(TestCommandBuilderArgs test_command_builder_args.cpp)
 target_link_libraries(TestCommandBuilderArgs PRIVATE UmlCore)
 add_test(NAME CommandBuilderArgs COMMAND TestCommandBuilderArgs)
@@ -84,6 +91,7 @@ if(MSVC)
     target_compile_options(FakeYtDlp PRIVATE /utf-8)
     target_compile_options(TestCleanupSafety PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
+    target_compile_options(TestProgressMonotonicity PRIVATE /utf-8)
     target_compile_options(TestCommandBuilderArgs PRIVATE /utf-8)
     target_compile_options(FakeEngineBinary PRIVATE /utf-8)
     target_compile_options(TestEngineUpdaterSafety PRIVATE /utf-8)

@@ -8,6 +8,7 @@
 struct StreamInfo {
     double totalBytes = 0.0;
     double downloadedBytes = 0.0;
+    double lastPercentage = 0.0;
     bool isFinished = false;
 };
 
@@ -26,8 +27,15 @@ public:
     static QString formatBytes(double bytes);
 
 private:
+    void resetItemState();
+    bool hasActiveCrop() const;
+
+    int m_currentPlaylistIndex;
     int m_currentStreamIndex;
+    int m_expectedStreams;
     QVector<StreamInfo> m_streams;
+    double m_itemMaxPercentage;
+    double m_streamStartBasePct;
     double m_cropStartSeconds;
     double m_cropEndSeconds;
     double m_cropDurationSeconds;
