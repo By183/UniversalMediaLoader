@@ -44,11 +44,20 @@ set_tests_properties(CommandBuilderArgs PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+option(BUILD_NETWORK_TESTS "Build tools/tests that need the network or real URLs" OFF)
+if(BUILD_NETWORK_TESTS)
+    add_executable(ManualRealCleanupRun manual_real_cleanup_run.cpp)
+    target_link_libraries(ManualRealCleanupRun PRIVATE UmlCore)
+endif()
+
 if(MSVC)
     target_compile_options(FakeYtDlp PRIVATE /utf-8)
     target_compile_options(TestCleanupSafety PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
     target_compile_options(TestCommandBuilderArgs PRIVATE /utf-8)
+    if(BUILD_NETWORK_TESTS)
+        target_compile_options(ManualRealCleanupRun PRIVATE /utf-8)
+    endif()
 endif()
 
 set(TEST_COMMON_SOURCES
