@@ -63,6 +63,10 @@ private:
     bool m_isCancelled;
     bool m_isThumbnailMode;
     bool m_isPlaylist;
+    bool m_jsRuntimeHintEmitted;
+    bool m_hasJsRuntimeForSession;
+    bool m_sawYoutubeSession;
+    bool m_sawHttp403;
     // Subset of m_createdFiles belonging to the playlist item being downloaded right now
     QSet<QString> m_currentPlaylistItemFiles;
     DownloadProgressAggregator m_aggregator;

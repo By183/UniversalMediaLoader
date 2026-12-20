@@ -292,7 +292,7 @@ void MainWindow::onProgressUpdated(const ParsedProgress &progress) {
 }
 
 void MainWindow::onLogEmitted(const QString &rawLine) {
-    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[Thumbnails]"};
+    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[Thumbnails]", "Не найден Node.js или Deno"};
     bool important = false;
     for (const QString &kw : keywords) {
         if (rawLine.contains(kw)) {

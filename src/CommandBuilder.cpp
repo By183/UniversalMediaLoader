@@ -70,6 +70,25 @@ QString CommandBuilder::findFfmpegDir() {
     return QString();
 }
 
+bool CommandBuilder::hasDetectedJsRuntime() {
+    if (!QStandardPaths::findExecutable(QStringLiteral("deno")).isEmpty()) {
+        return true;
+    }
+    return !QStandardPaths::findExecutable(QStringLiteral("node")).isEmpty();
+}
+
+QString CommandBuilder::jsRuntimeArgValue() {
+    // yt-dlp enables deno by default; pass --js-runtimes only when deno is absent and node is found.
+    if (!QStandardPaths::findExecutable(QStringLiteral("deno")).isEmpty()) {
+        return QString();
+    }
+    const QString nodePath = QStandardPaths::findExecutable(QStringLiteral("node"));
+    if (!nodePath.isEmpty()) {
+        return QStringLiteral("node:%1").arg(QDir::toNativeSeparators(nodePath));
+    }
+    return QString();
+}
+
 QStringList CommandBuilder::buildCommand(
     const QString &url,
     const QString &quality,
@@ -89,6 +108,10 @@ QStringList CommandBuilder::buildCommand(
     // Force UTF-8 stdout: the frozen yt-dlp.exe ignores PYTHONIOENCODING and would print paths in the
     // ANSI code page, dropping characters (e.g. "Café" -> "Cafe"); cleanup relies on exact reported paths.
     args << "--encoding" << "utf-8";
+    const QString jsRuntime = jsRuntimeArgValue();
+    if (!jsRuntime.isEmpty()) {
+        args << "--js-runtimes" << jsRuntime;
+    }
     args << "--user-agent" << "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
     args << "--add-header" << "Accept-Language: en-US,en;q=0.9";
     args << "--add-header" << "Sec-Fetch-Mode: navigate";

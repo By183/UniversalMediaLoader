@@ -1,4 +1,5 @@
 #include "ProcessRunner.h"
+#include "CommandBuilder.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QThread>
@@ -193,8 +194,12 @@ static QStringList knownTempSiblings(const QString &finalPath) {
     return siblings;
 }
 
+static const QString kMissingJsRuntimeHint = QStringLiteral(
+    "Не найден Node.js или Deno: часть видео с YouTube может не скачаться (ошибка 403). "
+    "Установите Node.js с nodejs.org и перезапустите программу.");
+
 ProcessRunner::ProcessRunner(QObject *parent)
-    : QObject(parent), m_process(new QProcess(this)), m_jobObject(nullptr), m_isPaused(false), m_isCancelled(false), m_isThumbnailMode(false), m_isPlaylist(false)
+    : QObject(parent), m_process(new QProcess(this)), m_jobObject(nullptr), m_isPaused(false), m_isCancelled(false), m_isThumbnailMode(false), m_isPlaylist(false), m_jsRuntimeHintEmitted(false), m_hasJsRuntimeForSession(false), m_sawYoutubeSession(false), m_sawHttp403(false)
 {
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
 
@@ -239,6 +244,17 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     m_isCancelled = false;
     m_isThumbnailMode = args.contains("--skip-download");
     m_isPlaylist = false;
+    m_jsRuntimeHintEmitted = false;
+    m_hasJsRuntimeForSession = args.contains(QStringLiteral("--js-runtimes")) || CommandBuilder::hasDetectedJsRuntime();
+    m_sawYoutubeSession = false;
+    for (const QString &arg : args) {
+        if (arg.contains(QStringLiteral("youtube.com"), Qt::CaseInsensitive) ||
+            arg.contains(QStringLiteral("youtu.be"), Qt::CaseInsensitive)) {
+            m_sawYoutubeSession = true;
+            break;
+        }
+    }
+    m_sawHttp403 = false;
     m_currentPlaylistItemFiles.clear();
     m_aggregator.reset();
 
@@ -515,9 +531,23 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
             registerSessionFile(reportedPath);
         }
 
+        if (line.contains(QStringLiteral("[youtube"), Qt::CaseInsensitive)) {
+            m_sawYoutubeSession = true;
+        }
+        if (line.contains(QStringLiteral("403")) &&
+            (line.contains(QStringLiteral("ERROR"), Qt::CaseInsensitive) ||
+             line.contains(QStringLiteral("Forbidden"), Qt::CaseInsensitive))) {
+            m_sawHttp403 = true;
+        }
+
         ParsedProgress progress = m_aggregator.processLine(line);
 
         if (progress.type == ProgressType::IgnoredLine) {
+            if (!m_jsRuntimeHintEmitted &&
+                line.contains(QStringLiteral("No supported JavaScript runtime could be found"), Qt::CaseInsensitive)) {
+                m_jsRuntimeHintEmitted = true;
+                emit logOutputEmitted(kMissingJsRuntimeHint);
+            }
             continue;
         }
 
@@ -553,6 +583,10 @@ void ProcessRunner::onProcessFinished(int exitCode, QProcess::ExitStatus exitSta
             }
         } else {
             cleanupFailedSessionFiles();
+            if (!m_jsRuntimeHintEmitted && m_sawYoutubeSession && m_sawHttp403 && !m_hasJsRuntimeForSession) {
+                m_jsRuntimeHintEmitted = true;
+                emit logOutputEmitted(kMissingJsRuntimeHint);
+            }
         }
         emit finished(success, exitCode);
     }

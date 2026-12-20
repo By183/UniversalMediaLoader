@@ -53,7 +53,8 @@ set_tests_properties(ProgressFixtures PROPERTIES
 
 add_executable(TestCommandBuilderArgs test_command_builder_args.cpp)
 target_link_libraries(TestCommandBuilderArgs PRIVATE UmlCore)
-add_test(NAME CommandBuilderArgs COMMAND TestCommandBuilderArgs)
+add_dependencies(TestCommandBuilderArgs FakeYtDlp)
+add_test(NAME CommandBuilderArgs COMMAND TestCommandBuilderArgs $<TARGET_FILE:FakeYtDlp>)
 set_tests_properties(CommandBuilderArgs PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )

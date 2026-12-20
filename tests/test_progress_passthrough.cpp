@@ -80,11 +80,19 @@ int main(int argc, char *argv[]) {
 
         QVector<ParsedProgress> expectedProgress;
         QStringList expectedLogs;
+        bool expectedHintEmitted = false;
         for (const char *rawLine : kProgressSequenceLines) {
             QString line = QString::fromUtf8(rawLine);
             line.replace(QStringLiteral("{DIR}"), dir);
             ParsedProgress p = expectedAgg.processLine(line);
             if (p.type == ProgressType::IgnoredLine) {
+                if (!expectedHintEmitted &&
+                    line.contains(QStringLiteral("No supported JavaScript runtime could be found"), Qt::CaseInsensitive)) {
+                    expectedHintEmitted = true;
+                    expectedLogs.append(QStringLiteral(
+                        "Не найден Node.js или Deno: часть видео с YouTube может не скачаться (ошибка 403). "
+                        "Установите Node.js с nodejs.org и перезапустите программу."));
+                }
                 continue;
             }
             expectedLogs.append(line);

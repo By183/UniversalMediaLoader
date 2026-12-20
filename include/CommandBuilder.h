@@ -17,6 +17,8 @@ public:
 
     static QString findYtDlpCmd();
     static QString findFfmpegDir();
+    static bool hasDetectedJsRuntime();
+    static QString jsRuntimeArgValue();
 
     static QStringList buildCommand(
         const QString &url,

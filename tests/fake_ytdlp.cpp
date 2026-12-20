@@ -348,6 +348,21 @@ int runScenario(const std::wstring &scenario, const std::wstring &dir,
         return 0;
     }
 
+    if (scenario == L"js-runtime-warning-twice") {
+        emitLine("[youtube] Extracting URL: https://www.youtube.com/watch?v=jNQXAC9IVRw");
+        emitLine("WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default.");
+        emitLine("WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default.");
+        emitLine("ERROR: unable to download video data: HTTP Error 403: Forbidden");
+        return 1;
+    }
+
+    if (scenario == L"youtube-403-no-warning") {
+        emitLine("[youtube] Extracting URL: https://www.youtube.com/watch?v=jNQXAC9IVRw");
+        emitLine("[youtube] jNQXAC9IVRw: Downloading webpage");
+        emitLine("ERROR: unable to download video data: HTTP Error 403: Forbidden");
+        return 1;
+    }
+
     emitLine("unknown scenario");
     return 2;
 }
