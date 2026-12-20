@@ -73,7 +73,7 @@ ParsedProgress ProgressParser::parseLine(const QString &line, bool isTwitchConte
     if (trimmed.contains("Press [q] to stop", Qt::CaseInsensitive)) {
         result.type = ProgressType::GenericInfo;
         result.isIndeterminate = true;
-        result.statusMessage = "✂  Вырезание фрагмента видео (обработка ffmpeg)...";
+        result.statusMessage = "⏳  Загрузка потока (обработка ffmpeg)...";
         return result;
     }
 

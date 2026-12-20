@@ -270,7 +270,7 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
             if (m.hasMatch()) {
                 double start = parseTimeToSecondsHelper(m.captured(1));
                 double end = parseTimeToSecondsHelper(m.captured(2));
-                if (start >= 0 && end > start) {
+                if (start >= 0 || end > 0) {
                     m_aggregator.setCropRange(start, end);
                 }
             }

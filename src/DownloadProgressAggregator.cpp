@@ -220,13 +220,17 @@ ParsedProgress DownloadProgressAggregator::processLine(const QString &line) {
         m_expectedStreams = 1;
     }
 
-    // Override generic prompt with audio/video specific prompt
+    // Override generic prompt with crop-specific or neutral stream prompt
     if (line.contains("Press [q] to stop", Qt::CaseInsensitive)) {
         parsed.type = ProgressType::GenericInfo;
         parsed.isIndeterminate = true;
-        parsed.statusMessage = m_isAudioOnly
-            ? "✂  Вырезание фрагмента аудио (обработка ffmpeg)..."
-            : "✂  Вырезание фрагмента видео (обработка ffmpeg)...";
+        if (hasActiveCrop()) {
+            parsed.statusMessage = m_isAudioOnly
+                ? "✂  Вырезание фрагмента аудио (обработка ffmpeg)..."
+                : "✂  Вырезание фрагмента видео (обработка ffmpeg)...";
+        } else {
+            parsed.statusMessage = "⏳  Загрузка потока (обработка ffmpeg)...";
+        }
         return parsed;
     }
 
@@ -278,15 +282,26 @@ ParsedProgress DownloadProgressAggregator::processLine(const QString &line) {
             }
         } else if (currentSecs >= 0) {
             parsed.isIndeterminate = true;
-            if (!speedStr.isEmpty()) {
-                parsed.statusMessage = QString("✂  Вырезание фрагмента %1: %2   •   Скорость: %3")
-                                           .arg(mediaTypeStr)
-                                           .arg(formatSeconds(currentSecs))
-                                           .arg(speedStr);
+            if (hasActiveCrop()) {
+                if (!speedStr.isEmpty()) {
+                    parsed.statusMessage = QString("✂  Вырезание фрагмента %1: %2   •   Скорость: %3")
+                                               .arg(mediaTypeStr)
+                                               .arg(formatSeconds(currentSecs))
+                                               .arg(speedStr);
+                } else {
+                    parsed.statusMessage = QString("✂  Вырезание фрагмента %1: %2")
+                                               .arg(mediaTypeStr)
+                                               .arg(formatSeconds(currentSecs));
+                }
             } else {
-                parsed.statusMessage = QString("✂  Вырезание фрагмента %1: %2")
-                                           .arg(mediaTypeStr)
-                                           .arg(formatSeconds(currentSecs));
+                if (!speedStr.isEmpty()) {
+                    parsed.statusMessage = QString("⏳  Загрузка потока: %1   •   Скорость: %2")
+                                               .arg(formatSeconds(currentSecs))
+                                               .arg(speedStr);
+                } else {
+                    parsed.statusMessage = QString("⏳  Загрузка потока: %1")
+                                               .arg(formatSeconds(currentSecs));
+                }
             }
         }
         return parsed;

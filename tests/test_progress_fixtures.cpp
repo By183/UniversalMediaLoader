@@ -448,6 +448,7 @@ void testLiveFixtures() {
         DownloadProgressAggregator agg;
         int indeterminateEvents = 0;
         int determinateEvents = 0;
+        int streamLabelEvents = 0;
         for (int i = 0; i < lines.size(); ++i) {
             const ParsedProgress p = agg.processLine(lines[i]);
             TEST_ASSERT(!p.isError,
@@ -460,16 +461,89 @@ void testLiveFixtures() {
                 TEST_ASSERT(p.percentage < 100.0 - kEps,
                             "live fixture emitted premature 100% at line " + std::to_string(i) + ": " + name.toStdString());
             }
+            if (!p.statusMessage.isEmpty()) {
+                TEST_ASSERT(!p.statusMessage.contains(QString::fromUtf8("Вырезание")),
+                            "live fixture (crop OFF) must NOT show crop label at line " + std::to_string(i) +
+                                ": " + p.statusMessage.toStdString());
+                if (p.statusMessage.contains(QString::fromUtf8("Загрузка потока"))) {
+                    streamLabelEvents++;
+                }
+            }
         }
         TEST_ASSERT(indeterminateEvents > 0,
                     "live fixture must emit indeterminate progress phases: " + name.toStdString());
         TEST_ASSERT(determinateEvents == 0,
                     "live fixture must remain indeterminate without fake percentages: " + name.toStdString());
+        TEST_ASSERT(streamLabelEvents > 0,
+                    "live fixture must emit neutral stream status label: " + name.toStdString());
 
         // Twitch live stream must also activate Twitch context.
         const ParsedProgress twitchErr = agg.processLine("ERROR: 'NoneType' object is not subscriptable");
         TEST_ASSERT(twitchErr.isError && twitchErr.statusMessage.contains(QStringLiteral("Twitch")),
                     "live fixture must activate Twitch context: " + name.toStdString());
+    }
+}
+
+void testCropVsLiveFfmpegStatusLabels() {
+    // 1. Stateless ProgressParser::parseLine on FFmpeg prompt uses neutral stream label.
+    const ParsedProgress statelessPrompt =
+        ProgressParser::parseLine(QStringLiteral("Press [q] to stop, [?] for help"));
+    TEST_ASSERT(statelessPrompt.isIndeterminate, "stateless prompt must be indeterminate");
+    TEST_ASSERT(statelessPrompt.statusMessage.contains(QString::fromUtf8("Загрузка потока")),
+                "stateless prompt must use neutral stream label: got " + statelessPrompt.statusMessage.toStdString());
+    TEST_ASSERT(!statelessPrompt.statusMessage.contains(QString::fromUtf8("Вырезание")),
+                "stateless prompt must not assume crop: got " + statelessPrompt.statusMessage.toStdString());
+
+    // 2. Active bounded crop (twitch_crop.txt) keeps crop label.
+    {
+        const QStringList cropLines = loadFixtureLines(QStringLiteral("twitch_crop.txt"));
+        DownloadProgressAggregator agg;
+        int cropLabelEvents = 0;
+        for (int i = 0; i < cropLines.size(); ++i) {
+            const ParsedProgress p = agg.processLine(cropLines[i]);
+            if (p.statusMessage.contains(QString::fromUtf8("Вырезание фрагмента"))) {
+                cropLabelEvents++;
+            }
+            TEST_ASSERT(!p.statusMessage.contains(QString::fromUtf8("Загрузка потока")),
+                        "active crop must not show neutral stream label at line " + std::to_string(i));
+        }
+        TEST_ASSERT(cropLabelEvents > 0, "active bounded crop must emit crop status labels");
+    }
+
+    // 3. Active open-ended crop (*00:05:00-inf) keeps crop label while staying indeterminate.
+    {
+        DownloadProgressAggregator agg;
+        agg.setCropRange(300.0, -1.0);
+        const ParsedProgress prompt = agg.processLine(QStringLiteral("Press [q] to stop, [?] for help"));
+        TEST_ASSERT(prompt.isIndeterminate && prompt.statusMessage.contains(QString::fromUtf8("Вырезание фрагмента")),
+                    "open-ended crop prompt must keep crop label: got " + prompt.statusMessage.toStdString());
+
+        const ParsedProgress tick = agg.processLine(
+            QStringLiteral("frame=  300 fps=60 q=-1.0 size= 2048KiB time=00:00:12.50 bitrate=1300kbits/s speed=1.50x"));
+        TEST_ASSERT(tick.isIndeterminate && !tick.hasPercentage,
+                    "open-ended crop tick must stay indeterminate without percentage");
+        TEST_ASSERT(tick.statusMessage.contains(QString::fromUtf8("Вырезание фрагмента")),
+                    "open-ended crop tick must keep crop label: got " + tick.statusMessage.toStdString());
+    }
+
+    // 4. Non-crop FFmpeg stream uses neutral stream label with time and speed.
+    {
+        DownloadProgressAggregator agg;
+        const ParsedProgress prompt = agg.processLine(QStringLiteral("Press [q] to stop, [?] for help"));
+        TEST_ASSERT(prompt.isIndeterminate && prompt.statusMessage.contains(QString::fromUtf8("Загрузка потока")),
+                    "non-crop prompt must use neutral stream label: got " + prompt.statusMessage.toStdString());
+
+        const ParsedProgress tick = agg.processLine(
+            QStringLiteral("frame=  600 fps=60 q=-1.0 size= 4096KiB time=00:00:27.00 bitrate=1200kbits/s speed=1.23x"));
+        TEST_ASSERT(tick.isIndeterminate && !tick.hasPercentage,
+                    "non-crop live tick must stay indeterminate without percentage");
+        TEST_ASSERT(tick.statusMessage.contains(QString::fromUtf8("Загрузка потока")) &&
+                        tick.statusMessage.contains(QStringLiteral("00:27")) &&
+                        tick.statusMessage.contains(QStringLiteral("1.23x")),
+                    "non-crop live tick must show neutral stream label with time and speed: got " +
+                        tick.statusMessage.toStdString());
+        TEST_ASSERT(!tick.statusMessage.contains(QString::fromUtf8("Вырезание")),
+                    "non-crop live tick must not show crop label: got " + tick.statusMessage.toStdString());
     }
 }
 
@@ -493,6 +567,7 @@ int main(int argc, char *argv[]) {
         {"golden-fixtures-all-platforms", testGoldenFixturesAllPlatforms},
         {"preview-fixtures-invariants", testPreviewFixtures},
         {"live-fixtures-invariants", testLiveFixtures},
+        {"crop-vs-live-ffmpeg-status-labels", testCropVsLiveFfmpegStatusLabels},
         {"twitch-context-flag-lifecycle", testTwitchContextFlagLifecycle},
         {"seeded-property-fuzz-all-fixtures", testSeededPropertyFuzzAllFixtures},
     };
