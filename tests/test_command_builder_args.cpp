@@ -647,6 +647,63 @@ void testMaxQualityAndConditionalHeightTemplate(const QString &outDir) {
                 "custom filename template changed unexpectedly");
 }
 
+
+void testHostBasedPlatformDetection(const QString &outDir) {
+    // 1. Real TikTok hosts (apex and subdomains) strip tracking query params and skip audio thumbnails.
+    const QStringList realTikTokUrls = {
+        QStringLiteral("https://www.tiktok.com/@sample/video/12345?is_from_webapp=1&sender_device=pc"),
+        QStringLiteral("https://vm.tiktok.com/ZM0000000/?k=1"),
+        QStringLiteral("https://tiktok.com/@sample/video/67890?ref=share")
+    };
+    for (const QString &u : realTikTokUrls) {
+        const QStringList audioArgs = CommandBuilder::buildCommand(u, QStringLiteral("max"), DownloadMode::Audio, outDir);
+        TEST_ASSERT(!audioArgs.last().contains('?'),
+                    "real TikTok URL must strip query params: got " + audioArgs.last().toStdString());
+        TEST_ASSERT(audioArgs.contains(QStringLiteral("--no-write-thumbnail")) &&
+                    audioArgs.contains(QStringLiteral("--no-embed-thumbnail")),
+                    "real TikTok audio must disable thumbnail embedding: " + u.toStdString());
+    }
+
+    // 2. Non-TikTok URLs mentioning "tiktok" in path, query, or lookalike host must NOT be treated as TikTok.
+    const QStringList nonTikTokUrls = {
+        QStringLiteral("https://example.com/posts/tiktok-review?id=42&ref=tiktok"),
+        QStringLiteral("https://not-tiktok.com/watch?v=99&mode=hd")
+    };
+    for (const QString &u : nonTikTokUrls) {
+        const QStringList audioArgs = CommandBuilder::buildCommand(u, QStringLiteral("max"), DownloadMode::Audio, outDir);
+        TEST_ASSERT(audioArgs.last() == u,
+                    "non-TikTok URL must keep query params intact: got " + audioArgs.last().toStdString());
+        TEST_ASSERT(audioArgs.contains(QStringLiteral("--embed-thumbnail")),
+                    "non-TikTok audio must keep --embed-thumbnail: " + u.toStdString());
+        TEST_ASSERT(!audioArgs.contains(QStringLiteral("--no-embed-thumbnail")),
+                    "non-TikTok audio must not pass --no-embed-thumbnail: " + u.toStdString());
+    }
+
+    // 3. Real Twitch hosts (apex and subdomains) enable --concurrent-fragments 10.
+    const QStringList realTwitchUrls = {
+        QStringLiteral("https://www.twitch.tv/videos/123456"),
+        QStringLiteral("https://clips.twitch.tv/SampleClipSlug"),
+        QStringLiteral("https://twitch.tv/samplechannel")
+    };
+    for (const QString &u : realTwitchUrls) {
+        const QStringList videoArgs = CommandBuilder::buildCommand(u, QStringLiteral("max"), DownloadMode::Video, outDir);
+        const int idx = videoArgs.indexOf(QStringLiteral("--concurrent-fragments"));
+        TEST_ASSERT(idx >= 0 && idx + 1 < videoArgs.size() && videoArgs[idx + 1] == QStringLiteral("10"),
+                    "real Twitch URL must pass --concurrent-fragments 10: " + u.toStdString());
+    }
+
+    // 4. Non-Twitch URLs mentioning "twitch" in path, query, or lookalike host must NOT be treated as Twitch.
+    const QStringList nonTwitchUrls = {
+        QStringLiteral("https://example.com/watch?from=twitch&v=1"),
+        QStringLiteral("https://not-twitch.tv/videos/123456")
+    };
+    for (const QString &u : nonTwitchUrls) {
+        const QStringList videoArgs = CommandBuilder::buildCommand(u, QStringLiteral("max"), DownloadMode::Video, outDir);
+        TEST_ASSERT(!videoArgs.contains(QStringLiteral("--concurrent-fragments")),
+                    "non-Twitch URL must not pass --concurrent-fragments: " + u.toStdString());
+    }
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -664,6 +721,7 @@ int main(int argc, char *argv[]) {
         testCropOutputFilenameArgs(tempDir.path());
         testCropPreservesVideoStreamArgs(tempDir.path());
         testMaxQualityAndConditionalHeightTemplate(tempDir.path());
+        testHostBasedPlatformDetection(tempDir.path());
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));

@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QStandardPaths>
 #include <QRegularExpression>
+#include <QUrl>
 #include "EmbeddedToolsManager.h"
 
 QString CommandBuilder::sanitizeFilename(const QString &input) {
@@ -68,6 +69,16 @@ QString CommandBuilder::findFfmpegDir() {
         return QDir::toNativeSeparators(QFileInfo(systemPath).absolutePath());
     }
     return QString();
+}
+
+static bool isUrlHostInDomain(const QString &url, const QString &domain) {
+    const QUrl parsed = QUrl::fromUserInput(url.trimmed());
+    const QString host = parsed.host().toLower();
+    if (host.isEmpty()) {
+        return false;
+    }
+    const QString target = domain.toLower();
+    return host == target || host.endsWith(QLatin1Char('.') + target);
 }
 
 static QString resolveApplicationDir() {
@@ -150,8 +161,8 @@ QStringList CommandBuilder::buildCommand(
     args << "--add-header" << "Accept-Language: en-US,en;q=0.9";
     args << "--add-header" << "Sec-Fetch-Mode: navigate";
 
-    bool isTikTok = url.contains("tiktok", Qt::CaseInsensitive);
-    bool isTwitch = url.contains("twitch", Qt::CaseInsensitive);
+    bool isTikTok = isUrlHostInDomain(url, QStringLiteral("tiktok.com"));
+    bool isTwitch = isUrlHostInDomain(url, QStringLiteral("twitch.tv"));
 
     if (isTwitch) {
         args << "--concurrent-fragments" << "10";
