@@ -11,7 +11,7 @@
     UniversalMediaLoader-v<version>-win64.zip archive.
 
 .PARAMETER QtDir
-    Path to the Qt 6 MSVC prefix (e.g. C:\Qt\6.7.0\msvc2019_64). Falls back to CMAKE_PREFIX_PATH
+    Path to the Qt 6 MSVC prefix (e.g. C:\Qt\6.8.3\msvc2022_64). Falls back to CMAKE_PREFIX_PATH
     or Qt6_DIR environment variables if omitted.
 
 .PARAMETER FfmpegDir
@@ -66,12 +66,14 @@ function Resolve-QtPrefix([string]$InputQtDir) {
         }
     }
     $autoQt = Get-ChildItem "C:\Qt\6.*\msvc*_64" -Directory -ErrorAction SilentlyContinue |
-        Sort-Object FullName -Descending |
+        Sort-Object {
+            try { [version]$_.Parent.Name } catch { [version]"0.0.0" }
+        } -Descending |
         Select-Object -First 1
     if ($autoQt -and (Test-Path (Join-Path $autoQt.FullName "bin\windeployqt.exe"))) {
         return $autoQt.FullName
     }
-    throw "Could not locate Qt 6 MSVC prefix. Pass -QtDir (e.g. C:\Qt\6.7.0\msvc2019_64)."
+    throw "Could not locate Qt 6 MSVC prefix. Pass -QtDir (e.g. C:\Qt\6.8.3\msvc2022_64)."
 }
 
 function Find-VsInstallPath {

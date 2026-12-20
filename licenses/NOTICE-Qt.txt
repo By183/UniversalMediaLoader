@@ -2,16 +2,16 @@ Qt 6 — Third-Party License Notice
 =================================
 
 Component: Qt 6 (Qt6Core, Qt6Gui, Qt6Widgets, Qt6Network, Qt6Svg and Qt plugins)
-Version:   6.7.0 (6.7.x)
+Version:   6.8.3 (6.8.x LTS)
 License:   GNU Lesser General Public License version 3 (LGPL-3.0-only)
 
 Universal Media Loader dynamically links against unmodified Qt 6 shared libraries (DLLs) shipped alongside the application executable.
 
-In accordance with LGPL v3, users are free to replace the Qt DLLs and plugins in the application folder with their own compatible modified builds of Qt 6.7.x.
+In accordance with LGPL v3, users are free to replace the Qt DLLs and plugins in the application folder with their own compatible modified builds of Qt 6.8.x.
 
-Qt 6.7.0 official source code:
-  https://download.qt.io/archive/qt/6.7/6.7.0/single/
-  https://code.qt.io/cgit/qt/qt5.git/tree/?h=v6.7.0
+Qt 6.8.3 official source code:
+  https://download.qt.io/archive/qt/6.8/6.8.3/single/
+  https://code.qt.io/cgit/qt/qt5.git/tree/?h=v6.8.3
 
 LGPL v3 license text and Qt open-source obligations:
   https://www.gnu.org/licenses/lgpl-3.0.html

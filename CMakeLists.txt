@@ -4,8 +4,12 @@ project(UniversalMediaLoader VERSION 2.0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if(NOT CMAKE_PREFIX_PATH AND EXISTS "C:/Qt/6.7.0/msvc2019_64")
-    list(APPEND CMAKE_PREFIX_PATH "C:/Qt/6.7.0/msvc2019_64")
+if(NOT CMAKE_PREFIX_PATH)
+    if(EXISTS "C:/Qt/6.8.3/msvc2022_64")
+        list(APPEND CMAKE_PREFIX_PATH "C:/Qt/6.8.3/msvc2022_64")
+    elseif(EXISTS "C:/Qt/6.7.0/msvc2019_64")
+        list(APPEND CMAKE_PREFIX_PATH "C:/Qt/6.7.0/msvc2019_64")
+    endif()
 endif()
 
 set(CMAKE_AUTOMOC ON)
@@ -84,7 +88,7 @@ endif()
 if(WIN32)
     get_filename_component(_UML_QT_BIN_DIR "${Qt6_DIR}/../../../bin" ABSOLUTE)
     find_program(WINDEPLOYQT_EXECUTABLE windeployqt
-        HINTS "${_UML_QT_BIN_DIR}" "C:/Qt/6.7.0/msvc2019_64/bin"
+        HINTS "${_UML_QT_BIN_DIR}" "C:/Qt/6.8.3/msvc2022_64/bin" "C:/Qt/6.7.0/msvc2019_64/bin"
     )
     if(WINDEPLOYQT_EXECUTABLE)
         add_custom_command(TARGET UniversalMediaLoader POST_BUILD
