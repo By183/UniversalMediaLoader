@@ -1,0 +1,25 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=SAMPLE_YT_SHORT
+[youtube] SAMPLE_YT_SHORT: Downloading webpage
+[youtube] SAMPLE_YT_SHORT: Downloading tv samsung client config
+[youtube] SAMPLE_YT_SHORT: Downloading player 32ecd6ef-tcl
+[youtube] SAMPLE_YT_SHORT: Downloading tv samsung player API JSON
+[youtube] SAMPLE_YT_SHORT: Downloading visionos player API JSON
+[youtube] [jsc:quickjs] Solving JS challenges using quickjs
+[youtube] SAMPLE_YT_SHORT: Downloading m3u8 information
+[info] SAMPLE_YT_SHORT: Downloading 1 format(s): 395+251
+[info] Downloading video thumbnail 43 ...
+[info] Video Thumbnail 43 does not exist
+[info] Downloading video thumbnail 42 ...
+[info] Video Thumbnail 42 does not exist
+[info] Downloading video thumbnail 41 ...
+[info] Video Thumbnail 41 does not exist
+[info] Downloading video thumbnail 40 ...
+[info] Video Thumbnail 40 does not exist
+[info] Downloading video thumbnail 39 ...
+[info] Video Thumbnail 39 does not exist
+[info] Downloading video thumbnail 38 ...
+[info] Video Thumbnail 38 does not exist
+[info] Downloading video thumbnail 37 ...
+[info] Writing video thumbnail 37 to: {DIR}\Video Title_preview.webp
+[ThumbnailsConvertor] Converting thumbnail "{DIR}\Video Title_preview.webp" to jpg
+Deleting original file {DIR}\Video Title_preview.webp (pass -k to keep)

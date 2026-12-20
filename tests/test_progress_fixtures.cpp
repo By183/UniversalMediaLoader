@@ -35,13 +35,25 @@ constexpr qint64 kMaxFixtureBytes = 200 * 1024;
 
 const QStringList kFixtureNames = {
     QStringLiteral("youtube_video.txt"),
+    QStringLiteral("youtube_1080p.txt"),
+    QStringLiteral("youtube_720p.txt"),
     QStringLiteral("youtube_playlist.txt"),
     QStringLiteral("youtube_mp3.txt"),
     QStringLiteral("twitch_hls.txt"),
     QStringLiteral("twitch_crop.txt"),
+    QStringLiteral("twitch_clip.txt"),
     QStringLiteral("twitch_mp3.txt"),
     QStringLiteral("tiktok_video.txt"),
     QStringLiteral("tiktok_mp3.txt"),
+};
+
+const QStringList kPreviewFixtureNames = {
+    QStringLiteral("youtube_preview.txt"),
+    QStringLiteral("tiktok_preview.txt"),
+};
+
+const QStringList kLiveFixtureNames = {
+    QStringLiteral("twitch_live.txt"),
 };
 
 QString g_fixturesDir;
@@ -254,7 +266,11 @@ void testFixtureHygieneAndSanitization() {
         R"(Users|@|token|sig=|expires|cookie)",
         QRegularExpression::CaseInsensitiveOption);
 
-    for (const QString &name : kFixtureNames) {
+    QStringList allFixtures = kFixtureNames;
+    allFixtures.append(kPreviewFixtureNames);
+    allFixtures.append(kLiveFixtureNames);
+
+    for (const QString &name : allFixtures) {
         const QString fullPath = QDir(g_fixturesDir).filePath(name);
         const QFileInfo fi(fullPath);
         TEST_ASSERT(fi.exists() && fi.isFile(), "missing fixture: " + name.toStdString());
@@ -400,6 +416,63 @@ void testSeededPropertyFuzzAllFixtures() {
     }
 }
 
+void testPreviewFixtures() {
+    for (const QString &name : kPreviewFixtureNames) {
+        const QStringList lines = loadFixtureLines(name);
+        DownloadProgressAggregator agg;
+        double prevPct = -1.0;
+        for (int i = 0; i < lines.size(); ++i) {
+            const ParsedProgress p = agg.processLine(lines[i]);
+            TEST_ASSERT(!p.isError,
+                        "preview fixture emitted error at line " + std::to_string(i) + ": " + name.toStdString());
+            if (p.hasPercentage) {
+                TEST_ASSERT(std::isfinite(p.percentage) && p.percentage >= -kEps && p.percentage <= 100.0 + kEps,
+                            "preview fixture percentage out of [0,100]: " + name.toStdString());
+                if (prevPct >= 0.0) {
+                    TEST_ASSERT(p.percentage + kEps >= prevPct,
+                                "preview fixture progress went backwards: " + name.toStdString());
+                }
+                prevPct = p.percentage;
+            }
+        }
+        // Preview mode (--skip-download --write-thumbnail) completes via ProcessRunner finished(true, 0),
+        // so the stream itself must not emit a premature 100% before process exit.
+        TEST_ASSERT(prevPct < 100.0 - kEps,
+                    "preview fixture emitted premature 100%: " + name.toStdString());
+    }
+}
+
+void testLiveFixtures() {
+    for (const QString &name : kLiveFixtureNames) {
+        const QStringList lines = loadFixtureLines(name);
+        DownloadProgressAggregator agg;
+        int indeterminateEvents = 0;
+        int determinateEvents = 0;
+        for (int i = 0; i < lines.size(); ++i) {
+            const ParsedProgress p = agg.processLine(lines[i]);
+            TEST_ASSERT(!p.isError,
+                        "live fixture emitted error at line " + std::to_string(i) + ": " + name.toStdString());
+            if (p.isIndeterminate) {
+                indeterminateEvents++;
+            }
+            if (p.hasPercentage) {
+                determinateEvents++;
+                TEST_ASSERT(p.percentage < 100.0 - kEps,
+                            "live fixture emitted premature 100% at line " + std::to_string(i) + ": " + name.toStdString());
+            }
+        }
+        TEST_ASSERT(indeterminateEvents > 0,
+                    "live fixture must emit indeterminate progress phases: " + name.toStdString());
+        TEST_ASSERT(determinateEvents == 0,
+                    "live fixture must remain indeterminate without fake percentages: " + name.toStdString());
+
+        // Twitch live stream must also activate Twitch context.
+        const ParsedProgress twitchErr = agg.processLine("ERROR: 'NoneType' object is not subscriptable");
+        TEST_ASSERT(twitchErr.isError && twitchErr.statusMessage.contains(QStringLiteral("Twitch")),
+                    "live fixture must activate Twitch context: " + name.toStdString());
+    }
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -418,6 +491,8 @@ int main(int argc, char *argv[]) {
     const std::vector<Scenario> scenarios = {
         {"fixture-hygiene-and-sanitization", testFixtureHygieneAndSanitization},
         {"golden-fixtures-all-platforms", testGoldenFixturesAllPlatforms},
+        {"preview-fixtures-invariants", testPreviewFixtures},
+        {"live-fixtures-invariants", testLiveFixtures},
         {"twitch-context-flag-lifecycle", testTwitchContextFlagLifecycle},
         {"seeded-property-fuzz-all-fixtures", testSeededPropertyFuzzAllFixtures},
     };

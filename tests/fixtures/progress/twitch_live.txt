@@ -1,0 +1,203 @@
+[twitch:stream] Extracting URL: https://www.twitch.tv/sample_live_channel
+[twitch:stream] sample_live_channel: Downloading stream GraphQL
+[twitch:stream] sample_live_channel: Downloading stream access_grant GraphQL
+[twitch:stream] sample_live_channel: Downloading m3u8 information
+[info] 0000000001: Downloading 1 format(s): 1080p60__source_
+[info] Downloading video thumbnail 1 ...
+[info] Writing video thumbnail 1 to: {DIR}\Video Title [1080p].jpg
+[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Video Title [1080p].jpg"; already is in target format jpg
+[download] Destination: {DIR}\Video Title [1080p].mp4
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25070')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49922.716')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49953.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[hls <at> 0000020daf86fec0] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Opening 'https://cdn.twitch.invalid/segment' for reading
+Input #0, hls, from 'https://cdn.twitch.invalid/segment':
+Duration: N/A, start: 50009.416000, bitrate: N/A
+Program 0
+Metadata:
+variant_bitrate : 0
+Stream #0:0: Audio: aac (LC) ([15][0][0][0] / 0x000F), 48000 Hz, stereo, fltp
+Metadata:
+variant_bitrate : 0
+Stream #0:1: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p(tv, bt709), 1920x1080 [SAR 1:1 DAR 16:9], 60 fps, 60 tbr, 90k tbn
+Metadata:
+variant_bitrate : 0
+Stream #0:2: Data: timed_id3 (ID3  / 0x20334449)
+Metadata:
+variant_bitrate : 0
+Stream mapping:
+Stream #0:1 -> #0:0 (copy)
+Stream #0:0 -> #0:1 (copy)
+Output #0, mpegts, to 'file:{DIR}\Video Title [1080p].mp4.part':
+Metadata:
+encoder         : Lavf61.7.100
+Stream #0:0: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p(tv, bt709), 1920x1080 [SAR 1:1 DAR 16:9], q=2-31, 60 fps, 60 tbr, 90k tbn
+Metadata:
+variant_bitrate : 0
+Stream #0:1: Audio: aac (LC) ([15][0][0][0] / 0x000F), 48000 Hz, stereo, fltp
+Metadata:
+variant_bitrate : 0
+Press [q] to stop, [?] for help
+[https <at> 0000020daf87d880] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  226 fps=0.0 q=-1.0 size=    3840KiB time=00:00:03.73 bitrate=8425.3kbits/s speed=7.18x
+frame=  358 fps=345 q=-1.0 size=    6144KiB time=00:00:05.93 bitrate=8482.4kbits/s speed=5.72x
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25071')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49924.716')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49955.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020daf87d880] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  358 fps=230 q=-1.0 size=    6144KiB time=00:00:05.93 bitrate=8482.4kbits/s speed=3.81x
+frame=  478 fps=231 q=-1.0 size=    8192KiB time=00:00:07.93 bitrate=8458.7kbits/s speed=3.83x
+frame=  478 fps=185 q=-1.0 size=    8192KiB time=00:00:07.93 bitrate=8458.7kbits/s speed=3.08x
+frame=  478 fps=154 q=-1.0 size=    8192KiB time=00:00:07.93 bitrate=8458.7kbits/s speed=2.56x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25072')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49926.716')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49957.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020daf87d880] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  478 fps=132 q=-1.0 size=    8192KiB time=00:00:07.93 bitrate=8458.7kbits/s speed=2.19x
+frame=  598 fps=145 q=-1.0 size=   10240KiB time=00:00:09.93 bitrate=8444.6kbits/s speed= 2.4x
+frame=  598 fps=129 q=-1.0 size=   10240KiB time=00:00:09.93 bitrate=8444.6kbits/s speed=2.14x
+frame=  598 fps=116 q=-1.0 size=   10240KiB time=00:00:09.93 bitrate=8444.6kbits/s speed=1.92x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25073')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49928.716')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49959.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020daf87d880] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  598 fps=105 q=-1.0 size=   10240KiB time=00:00:09.93 bitrate=8444.6kbits/s speed=1.75x
+frame=  718 fps=116 q=-1.0 size=   12288KiB time=00:00:11.93 bitrate=8435.2kbits/s speed=1.93x
+frame=  718 fps=107 q=-1.0 size=   12288KiB time=00:00:11.93 bitrate=8435.2kbits/s speed=1.78x
+frame=  718 fps= 99 q=-1.0 size=   12288KiB time=00:00:11.93 bitrate=8435.2kbits/s speed=1.65x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25074')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49931.050')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49961.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020daf87d880] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  718 fps= 93 q=-1.0 size=   12288KiB time=00:00:11.93 bitrate=8435.2kbits/s speed=1.54x
+frame=  838 fps=102 q=-1.0 size=   14080KiB time=00:00:13.93 bitrate=8278.0kbits/s speed=1.69x
+frame=  838 fps= 96 q=-1.0 size=   14080KiB time=00:00:13.93 bitrate=8278.0kbits/s speed=1.59x
+frame=  838 fps= 90 q=-1.0 size=   14080KiB time=00:00:13.93 bitrate=8278.0kbits/s speed= 1.5x
+frame=  838 fps= 86 q=-1.0 size=   14080KiB time=00:00:13.93 bitrate=8278.0kbits/s speed=1.42x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25075')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49933.050')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49963.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020daf87d880] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  958 fps= 93 q=-1.0 size=   15360KiB time=00:00:15.93 bitrate=7897.1kbits/s speed=1.54x
+frame=  958 fps= 88 q=-1.0 size=   15360KiB time=00:00:15.93 bitrate=7897.1kbits/s speed=1.47x
+frame=  958 fps= 84 q=-1.0 size=   15360KiB time=00:00:15.93 bitrate=7897.1kbits/s speed= 1.4x
+frame=  958 fps= 81 q=-1.0 size=   15360KiB time=00:00:15.93 bitrate=7897.1kbits/s speed=1.34x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25076')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49935.716')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49967.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020daf87d880] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  958 fps= 77 q=-1.0 size=   15360KiB time=00:00:15.93 bitrate=7897.1kbits/s speed=1.29x
+[https <at> 0000020dafc99f40] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame= 1079 fps= 84 q=-1.0 size=   16896KiB time=00:00:17.94 bitrate=7711.1kbits/s speed=1.39x
+frame= 1198 fps= 89 q=-1.0 size=   17920KiB time=00:00:19.93 bitrate=7364.5kbits/s speed=1.49x
+frame= 1198 fps= 86 q=-1.0 size=   17920KiB time=00:00:19.93 bitrate=7364.5kbits/s speed=1.43x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame= 1198 fps= 83 q=-1.0 size=   17920KiB time=00:00:19.93 bitrate=7364.5kbits/s speed=1.38x
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25078')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49939.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49969.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020dafc99f40] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame= 1318 fps= 88 q=-1.0 size=   19200KiB time=00:00:21.93 bitrate=7171.0kbits/s speed=1.47x
+frame= 1318 fps= 85 q=-1.0 size=   19200KiB time=00:00:21.93 bitrate=7171.0kbits/s speed=1.42x
+frame= 1318 fps= 82 q=-1.0 size=   19200KiB time=00:00:21.93 bitrate=7171.0kbits/s speed=1.37x
+frame= 1318 fps= 80 q=-1.0 size=   19200KiB time=00:00:21.93 bitrate=7171.0kbits/s speed=1.33x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25079')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49941.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49971.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020dafc99f40] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame= 1438 fps= 84 q=-1.0 size=   20736KiB time=00:00:23.93 bitrate=7097.5kbits/s speed=1.41x
+frame= 1438 fps= 82 q=-1.0 size=   20736KiB time=00:00:23.93 bitrate=7097.5kbits/s speed=1.36x
+frame= 1438 fps= 80 q=-1.0 size=   20736KiB time=00:00:23.93 bitrate=7097.5kbits/s speed=1.33x
+frame= 1438 fps= 77 q=-1.0 size=   20736KiB time=00:00:23.93 bitrate=7097.5kbits/s speed=1.29x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25080')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49943.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49973.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020dafc99f40] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame= 1558 fps= 82 q=-1.0 size=   22016KiB time=00:00:25.93 bitrate=6954.5kbits/s speed=1.36x
+frame= 1558 fps= 79 q=-1.0 size=   22016KiB time=00:00:25.93 bitrate=6954.5kbits/s speed=1.32x
+frame= 1558 fps= 77 q=-1.0 size=   22016KiB time=00:00:25.93 bitrate=6954.5kbits/s speed=1.29x
+frame= 1558 fps= 75 q=-1.0 size=   22016KiB time=00:00:25.93 bitrate=6954.5kbits/s speed=1.26x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25081')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49945.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49975.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020dafc99f40] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame= 1678 fps= 79 q=-1.0 size=   23552KiB time=00:00:27.93 bitrate=6907.0kbits/s speed=1.32x
+frame= 1678 fps= 77 q=-1.0 size=   23552KiB time=00:00:27.93 bitrate=6907.0kbits/s speed=1.29x
+frame= 1678 fps= 76 q=-1.0 size=   23552KiB time=00:00:27.93 bitrate=6907.0kbits/s speed=1.26x
+frame= 1678 fps= 74 q=-1.0 size=   23552KiB time=00:00:27.93 bitrate=6907.0kbits/s speed=1.23x
+[https <at> 0000020db1a20040] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-LIVE-SEQUENCE:25081')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:49945.383')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:49976.866')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-creation-1797801707",CLASS="timestamp",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-SERVER-TIME="1797801707.78"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="playlist-session-1797801707",CLASS="twitch-session",START-DATE="2026-12-20T21:21:47.777Z",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="0000000000"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="source-1797801674",CLASS="twitch-stream-source",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"')
+[hls <at> 0000020daf86fec0] Skip ('#EXT-X-DATERANGE:ID="trigger-1797801674",CLASS="twitch-trigger",START-DATE="2026-12-20T21:21:14.697Z",END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://cdn.twitch.invalid/segment"')
+[https <at> 0000020dafc99f40] Opening 'https://cdn.twitch.invalid/segment' for reading
+🗑  Удален временный файл: Live Stream Title [1080p].mp4.part
+🗑  Удален временный файл: Live Stream Title [1080p].jpg

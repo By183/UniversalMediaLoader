@@ -1,0 +1,26 @@
+[twitch:clips] Extracting URL: https://www.twitch.tv/sample_creator/clip/SampleClipSlug-0000000000000000?tt_content=url&tt_medium=clips_api
+[twitch:clips] SampleClipSlug-0000000000000000: Downloading clip GraphQL
+[info] 259571596: Downloading 1 format(s): 1080
+[info] Downloading video thumbnail default ...
+[info] Writing video thumbnail default to: {DIR}\Video Title [1080p].jpg
+[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Video Title [1080p].jpg"; already is in target format jpg
+[download] Destination: {DIR}\Video Title [1080p].mp4
+[download]   0.0% of   22.85MiB at  Unknown B/s ETA Unknown
+[download]   0.0% of   22.85MiB at  Unknown B/s ETA Unknown
+[download]   0.0% of   22.85MiB at    6.12MiB/s ETA 00:03
+[download]   0.1% of   22.85MiB at   10.93MiB/s ETA 00:02
+[download]   0.1% of   22.85MiB at    8.85MiB/s ETA 00:02
+[download]   0.3% of   22.85MiB at    2.48MiB/s ETA 00:09
+[download]   0.5% of   22.85MiB at    2.61MiB/s ETA 00:08
+[download]   1.1% of   22.85MiB at    3.42MiB/s ETA 00:06
+[download]   2.2% of   22.85MiB at    5.19MiB/s ETA 00:04
+[download]   4.4% of   22.85MiB at    8.18MiB/s ETA 00:02
+[download]   8.7% of   22.85MiB at   13.25MiB/s ETA 00:01
+[download]  17.5% of   22.85MiB at   19.19MiB/s ETA 00:00
+[download]  35.0% of   22.85MiB at   23.79MiB/s ETA 00:00
+[download]  52.5% of   22.85MiB at   25.90MiB/s ETA 00:00
+[download]  70.0% of   22.85MiB at   28.54MiB/s ETA 00:00
+[download]  87.5% of   22.85MiB at   29.30MiB/s ETA 00:00
+[download] 100.0% of   22.85MiB at   29.72MiB/s ETA 00:00
+[download] 100% of   22.85MiB in 00:00:01 at 19.15MiB/s
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Video Title [1080p].mp4"

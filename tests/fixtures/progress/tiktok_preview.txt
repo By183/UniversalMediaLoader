@@ -1,0 +1,9 @@
+[TikTok] Extracting URL: https://www.tiktok.com/<at>sample_creator/video/0000000000000000000
+[TikTok] 0000000000000000000: Downloading webpage
+[TikTok] Solving JS challenge using native Python implementation
+[TikTok] 0000000000000000000: Downloading webpage with challenge session_hdr
+[info] 0000000000000000000: Downloading 1 format(s): bytevc1_1080p_2243836-1
+[info] Downloading video thumbnail originCover ...
+[info] Writing video thumbnail originCover to: {DIR}\Video Title_preview.image
+[ThumbnailsConvertor] Converting thumbnail "{DIR}\Video Title_preview.image" to jpg
+Deleting original file {DIR}\Video Title_preview.image (pass -k to keep)

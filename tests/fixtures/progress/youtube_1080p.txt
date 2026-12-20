@@ -1,0 +1,110 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=SAMPLE_YT_ID
+[youtube] SAMPLE_YT_ID: Downloading webpage
+[youtube] SAMPLE_YT_ID: Downloading tv samsung client config
+[youtube] SAMPLE_YT_ID: Downloading player 32ecd6ef-tcl
+[youtube] SAMPLE_YT_ID: Downloading tv samsung player API JSON
+[youtube] SAMPLE_YT_ID: Downloading visionos player API JSON
+[youtube] [jsc:quickjs] Solving JS challenges using quickjs
+WARNING: Unknown codec iamf.001.001.Opus
+[youtube] SAMPLE_YT_ID: Downloading m3u8 information
+[info] SAMPLE_YT_ID: Downloading 1 format(s): 299+258
+[info] SAMPLE_YT_ID: Downloading 1 time ranges: 10.0-20.0
+[info] Downloading video thumbnail 41 ...
+[info] Writing video thumbnail 41 to: {DIR}\Video Title [1080p] [00-00-10_00-00-20].webp
+[ThumbnailsConvertor] Converting thumbnail "{DIR}\Video Title [1080p] [00-00-10_00-00-20].webp" to jpg
+Deleting original file {DIR}\Video Title [1080p] [00-00-10_00-00-20].webp (pass -k to keep)
+[download] Destination: {DIR}\Video Title [1080p] [00-00-10_00-00-20].mp4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'https://cdn.youtube.invalid/stream':
+Metadata:
+major_brand     : dash
+minor_version   : 0
+compatible_brands: iso6avc1mp41
+creation_time   : 2026-12-07T06:06:00.000000Z
+Duration: 00:10:34.57, start: 0.000000, bitrate: 3557 kb/s
+Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 297 kb/s, 60 fps, 60 tbr, 15360 tbn (default)
+Metadata:
+creation_time   : 2026-12-07T06:06:00.000000Z
+handler_name    : ISO Media file produced by Google Inc.
+vendor_id       : [0][0][0][0]
+Input #1, mov,mp4,m4a,3gp,3g2,mj2, from 'https://cdn.youtube.invalid/stream':
+Metadata:
+major_brand     : dash
+minor_version   : 0
+compatible_brands: iso6mp41
+creation_time   : 2026-12-07T05:52:20.000000Z
+encoder         : Google
+Duration: 00:10:34.62, start: 0.000000, bitrate: 387 kb/s
+Stream #1:0[0x1](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, 5.1, fltp, 386 kb/s (default)
+Metadata:
+creation_time   : 2026-12-07T05:52:20.000000Z
+handler_name    : ISO Media file produced by Google Inc.
+vendor_id       : [0][0][0][0]
+Stream mapping:
+Stream #0:0 -> #0:0 (h264 (native) -> h264 (libx264))
+Stream #1:0 -> #0:1 (aac (native) -> aac (native))
+Press [q] to stop, [?] for help
+[libx264 <at> 0000011e5fbf6f00] using SAR=1/1
+[libx264 <at> 0000011e5fbf6f00] using cpu capabilities: MMX2 SSE2Fast SSSE3 SSE4.2 AVX FMA3 BMI2 AVX2
+[libx264 <at> 0000011e5fbf6f00] profile High, level 4.2, 4:2:0, 8-bit
+[libx264 <at> 0000011e5fbf6f00] 264 - core 164 r3192 c24e06c - H.264/MPEG-4 AVC codec - Copyleft 2003-2024 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=18 lookahead_threads=3 sliced_threads=0 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=3 b_pyramid=2 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=250 keyint_min=25 scenecut=40 intra_refresh=0 rc_lookahead=40 rc=crf mbtree=1 crf=23.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Output #0, mp4, to 'file:{DIR}\Video Title [1080p] [00-00-10_00-00-20].mp4.part':
+Metadata:
+major_brand     : dash
+minor_version   : 0
+compatible_brands: iso6avc1mp41
+encoder         : Lavf61.7.100
+Stream #0:0(und): Video: h264 (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], q=2-31, 60 fps, 15360 tbn (default)
+Metadata:
+creation_time   : 2026-12-07T06:06:00.000000Z
+handler_name    : ISO Media file produced by Google Inc.
+vendor_id       : [0][0][0][0]
+encoder         : Lavc61.19.100 libx264
+Side data:
+cpb: bitrate max/min/avg: 0/0/0 buffer size: 0 vbv_delay: N/A
+Stream #0:1(und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, 5.1, fltp, 341 kb/s (default)
+Metadata:
+creation_time   : 2026-12-07T05:52:20.000000Z
+handler_name    : ISO Media file produced by Google Inc.
+vendor_id       : [0][0][0][0]
+encoder         : Lavc61.19.100 aac
+frame=    0 fps=0.0 q=0.0 size=       0KiB time=N/A bitrate=N/A speed=N/A
+frame=    0 fps=0.0 q=0.0 size=       0KiB time=N/A bitrate=N/A speed=N/A
+frame=   12 fps=3.9 q=31.0 size=     256KiB time=00:00:00.16 bitrate=12585.2kbits/s speed=0.0539x
+frame=   50 fps= 14 q=31.0 size=     512KiB time=00:00:00.80 bitrate=5243.4kbits/s speed=0.222x
+frame=   87 fps= 21 q=31.0 size=    1024KiB time=00:00:01.41 bitrate=5921.6kbits/s speed=0.343x
+frame=  119 fps= 26 q=31.0 size=    1280KiB time=00:00:01.95 bitrate=5377.5kbits/s speed=0.42x
+frame=  133 fps= 26 q=31.0 size=    1536KiB time=00:00:02.18 bitrate=5763.3kbits/s speed=0.424x
+frame=  168 fps= 30 q=31.0 size=    2048KiB time=00:00:02.76 bitrate=6064.2kbits/s speed=0.488x
+frame=  197 fps= 32 q=31.0 size=    2304KiB time=00:00:03.25 bitrate=5807.6kbits/s speed=0.525x
+frame=  232 fps= 35 q=31.0 size=    2816KiB time=00:00:03.83 bitrate=6018.0kbits/s speed=0.571x
+frame=  270 fps= 37 q=31.0 size=    3584KiB time=00:00:04.46 bitrate=6573.2kbits/s speed=0.619x
+frame=  301 fps= 39 q=31.0 size=    3840KiB time=00:00:04.98 bitrate=6312.6kbits/s speed=0.644x
+frame=  342 fps= 41 q=31.0 size=    4096KiB time=00:00:05.66 bitrate=5921.4kbits/s speed=0.687x
+frame=  395 fps= 45 q=31.0 size=    4864KiB time=00:00:06.55 bitrate=6083.4kbits/s speed=0.747x
+frame=  442 fps= 48 q=31.0 size=    5376KiB time=00:00:07.33 bitrate=6005.5kbits/s speed=0.79x
+frame=  486 fps= 50 q=31.0 size=    5888KiB time=00:00:08.06 bitrate=5979.5kbits/s speed=0.823x
+frame=  533 fps= 52 q=31.0 size=    6400KiB time=00:00:08.85 bitrate=5924.2kbits/s speed=0.858x
+frame=  597 fps= 55 q=-1.0 size=    6912KiB time=N/A bitrate=N/A speed=N/A
+[out#0/mp4 <at> 0000011e604a8440] video:6700KiB audio:417KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 0.236072%
+frame=  600 fps= 55 q=-1.0 Lsize=    7134KiB time=00:00:09.96 bitrate=5863.4kbits/s speed=0.919x
+[libx264 <at> 0000011e5fbf6f00] frame I:3     Avg QP:21.15  size:306675
+[libx264 <at> 0000011e5fbf6f00] frame P:203   Avg QP:24.70  size: 24371
+[libx264 <at> 0000011e5fbf6f00] frame B:394   Avg QP:27.90  size:  2520
+[libx264 <at> 0000011e5fbf6f00] consecutive B-frames: 12.2%  0.3%  1.5% 86.0%
+[libx264 <at> 0000011e5fbf6f00] mb I  I16..4: 13.4% 60.8% 25.9%
+[libx264 <at> 0000011e5fbf6f00] mb P  I16..4:  0.5%  1.2%  0.3%  P16..4: 30.3% 11.3%  8.8%  0.0%  0.0%    skip:47.6%
+[libx264 <at> 0000011e5fbf6f00] mb B  I16..4:  0.0%  0.0%  0.0%  B16..8: 28.9%  0.6%  0.2%  direct: 0.3%  skip:70.0%  L0:41.4% L1:57.4% BI: 1.2%
+[libx264 <at> 0000011e5fbf6f00] 8x8 transform intra:60.5% inter:65.8%
+[libx264 <at> 0000011e5fbf6f00] coded y,uvDC,uvAC intra: 50.0% 63.0% 37.2% inter: 5.3% 6.1% 1.0%
+[libx264 <at> 0000011e5fbf6f00] i16 v,h,dc,p: 33% 32% 16% 19%
+[libx264 <at> 0000011e5fbf6f00] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 23% 14% 32%  3%  6%  5%  6%  5%  5%
+[libx264 <at> 0000011e5fbf6f00] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 31% 11% 11%  6%  8%  8%  8%  8%  8%
+[libx264 <at> 0000011e5fbf6f00] i8c dc,h,v,p: 52% 22% 18%  8%
+[libx264 <at> 0000011e5fbf6f00] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 <at> 0000011e5fbf6f00] ref P L0: 66.0% 14.7% 13.6%  5.7%
+[libx264 <at> 0000011e5fbf6f00] ref B L0: 88.1%  8.7%  3.1%
+[libx264 <at> 0000011e5fbf6f00] ref B L1: 96.1%  3.9%
+[libx264 <at> 0000011e5fbf6f00] kb/s:5488.30
+[aac <at> 0000011e5fb8c880] Qavg: 213.473
+[download] 100% of    6.97MiB in 00:00:11 at 598.02KiB/s
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Video Title [1080p] [00-00-10_00-00-20].mp4"
