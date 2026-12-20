@@ -1,0 +1,91 @@
+[twitch:vod] Extracting URL: https://www.twitch.tv/videos/2733268193
+[twitch:vod] 2733268193: Downloading stream metadata GraphQL
+[twitch:vod] 2733268193: Downloading video access_grant GraphQL
+[twitch:vod] 2733268193: Downloading m3u8 information
+[twitch:vod] 2733268193: Downloading storyboard metadata JSON
+[info] v2733268193: Downloading 1 format(s): 360p
+[info] v2733268193: Downloading 1 time ranges: 5.0-35.0
+[info] Downloading video thumbnail 1 ...
+[info] Writing video thumbnail 1 to: {DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].jpg
+[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].jpg"; already is in target format jpg
+[download] Destination: {DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].mp4
+[hls <at> 0000017f9167e8c0] Skip ('#EXT-X-VERSION:3')
+[hls <at> 0000017f9167e8c0] Skip ('#ID3-EQUIV-TDTG:2026-03-27T20:27:31')
+[hls <at> 0000017f9167e8c0] Skip ('#EXT-X-TWITCH-ELAPSED-SECS:0.000')
+[hls <at> 0000017f9167e8c0] Skip ('#EXT-X-TWITCH-TOTAL-SECS:44.0')
+[hls <at> 0000017f9167e8c0] Skip ('#EXT-X-DISCONTINUITY')
+Last message repeated 1 times
+[hls <at> 0000017f9167e8c0] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000017f9167e8c0] Opening 'https://cdn.twitch.invalid/segment' for reading
+Input #0, hls, from 'https://cdn.twitch.invalid/segment':
+Duration: 00:00:44.00, start: 77186.039000, bitrate: 0 kb/s
+Program 0
+Metadata:
+variant_bitrate : 0
+Stream #0:0: Audio: aac (LC) ([15][0][0][0] / 0x000F), 48000 Hz, stereo, fltp
+Metadata:
+variant_bitrate : 0
+Stream #0:1: Video: h264 (Main) ([27][0][0][0] / 0x001B), yuv420p, 640x360, 30 tbr, 90k tbn
+Metadata:
+variant_bitrate : 0
+Stream #0:2: Data: timed_id3 (ID3  / 0x20334449)
+Metadata:
+variant_bitrate : 0
+Stream mapping:
+Stream #0:1 -> #0:0 (h264 (native) -> h264 (libx264))
+Stream #0:0 -> #0:1 (aac (native) -> aac (native))
+Press [q] to stop, [?] for help
+[hls <at> 0000017f9167e8c0] Opening 'https://cdn.twitch.invalid/segment' for reading
+[hls <at> 0000017f9167e8c0] Opening 'https://cdn.twitch.invalid/segment' for reading
+[https <at> 0000017f91d35fc0] Opening 'https://cdn.twitch.invalid/segment' for reading
+[mpegts <at> 0000017f91c0a4c0] Packet corrupt (stream = 1, dts = 6947178480).
+[libx264 <at> 0000017f91f3ae40] using cpu capabilities: MMX2 SSE2Fast SSSE3 SSE4.2 AVX FMA3 BMI2 AVX2
+[libx264 <at> 0000017f91f3ae40] profile High, level 3.0, 4:2:0, 8-bit
+[libx264 <at> 0000017f91f3ae40] 264 - core 164 r3192 c24e06c - H.264/MPEG-4 AVC codec - Copyleft 2003-2024 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=11 lookahead_threads=1 sliced_threads=0 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=3 b_pyramid=2 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=250 keyint_min=25 scenecut=40 intra_refresh=0 rc_lookahead=40 rc=crf mbtree=1 crf=23.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Output #0, mp4, to 'file:{DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].mp4.part':
+Metadata:
+encoder         : Lavf61.7.100
+Stream #0:0: Video: h264 (avc1 / 0x31637661), yuv420p(tv, progressive), 640x360, q=2-31, 30 fps, 15360 tbn
+Metadata:
+variant_bitrate : 0
+encoder         : Lavc61.19.100 libx264
+Side data:
+cpb: bitrate max/min/avg: 0/0/0 buffer size: 0 vbv_delay: N/A
+Stream #0:1: Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 128 kb/s
+Metadata:
+variant_bitrate : 0
+encoder         : Lavc61.19.100 aac
+frame=    0 fps=0.0 q=0.0 size=       0KiB time=N/A bitrate=N/A speed=N/A
+frame=  165 fps=161 q=29.0 size=     256KiB time=00:00:05.46 bitrate= 383.7kbits/s speed=5.35x
+[https <at> 0000017f91f8a100] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  317 fps=205 q=29.0 size=     768KiB time=00:00:10.53 bitrate= 597.3kbits/s speed=6.81x
+[https <at> 0000017f91d35fc0] Opening 'https://cdn.twitch.invalid/segment' for reading
+frame=  526 fps=256 q=29.0 size=    1280KiB time=00:00:17.46 bitrate= 600.4kbits/s speed=8.49x
+frame=  669 fps=261 q=29.0 size=    1792KiB time=00:00:22.26 bitrate= 659.3kbits/s speed=8.68x
+[mpegts <at> 0000017f91c0a4c0] Packet corrupt (stream = 1, dts = 6949882980).
+[hls <at> 0000017f9167e8c0] Packet corrupt (stream = 1, dts = NOPTS).
+[in#0/hls <at> 0000017f9167e4c0] corrupt input packet in stream 1
+frame=  887 fps=287 q=29.0 size=    2304KiB time=N/A bitrate=N/A speed=N/A
+[out#0/mp4 <at> 0000017f91b50b80] video:1998KiB audio:482KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 1.313128%
+frame=  900 fps=289 q=-1.0 Lsize=    2513KiB time=00:00:29.96 bitrate= 687.0kbits/s speed=9.62x
+[libx264 <at> 0000017f91f3ae40] frame I:4     Avg QP:20.12  size: 37084
+[libx264 <at> 0000017f91f3ae40] frame P:424   Avg QP:23.58  size:  3772
+[libx264 <at> 0000017f91f3ae40] frame B:472   Avg QP:30.69  size:   631
+[libx264 <at> 0000017f91f3ae40] consecutive B-frames: 18.2% 29.3% 18.7% 33.8%
+[libx264 <at> 0000017f91f3ae40] mb I  I16..4:  4.3% 40.9% 54.9%
+[libx264 <at> 0000017f91f3ae40] mb P  I16..4:  0.4%  0.8%  0.8%  P16..4: 29.8% 10.4%  6.8%  0.0%  0.0%    skip:51.1%
+[libx264 <at> 0000017f91f3ae40] mb B  I16..4:  0.0%  0.1%  0.1%  B16..8: 23.6%  2.3%  0.5%  direct: 0.5%  skip:72.8%  L0:42.6% L1:53.2% BI: 4.1%
+[libx264 <at> 0000017f91f3ae40] 8x8 transform intra:40.1% inter:51.2%
+[libx264 <at> 0000017f91f3ae40] coded y,uvDC,uvAC intra: 71.9% 85.2% 49.2% inter: 8.5% 14.3% 3.6%
+[libx264 <at> 0000017f91f3ae40] i16 v,h,dc,p: 21% 41% 12% 26%
+[libx264 <at> 0000017f91f3ae40] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 26% 21% 17%  5%  5%  6%  6%  7%  7%
+[libx264 <at> 0000017f91f3ae40] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 22% 35% 12%  4%  5%  4%  6%  5%  7%
+[libx264 <at> 0000017f91f3ae40] i8c dc,h,v,p: 44% 27% 22%  6%
+[libx264 <at> 0000017f91f3ae40] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 <at> 0000017f91f3ae40] ref P L0: 73.6% 16.0%  8.0%  2.4%
+[libx264 <at> 0000017f91f3ae40] ref B L0: 92.9%  6.4%  0.7%
+[libx264 <at> 0000017f91f3ae40] ref B L1: 98.0%  2.0%
+[libx264 <at> 0000017f91f3ae40] kb/s:545.46
+[aac <at> 0000017f92850d80] Qavg: 4733.982
+[download] 100% of    2.45MiB in 00:00:04 at 556.71KiB/s
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Gaules - Merchan + CTA Momento KaBuM Mouse #1 - 17h22 - 27.03 [360p].mp4"

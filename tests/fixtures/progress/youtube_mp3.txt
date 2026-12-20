@@ -1,0 +1,38 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=jNQXAC9IVRw
+[youtube] jNQXAC9IVRw: Downloading webpage
+[youtube] jNQXAC9IVRw: Downloading tv samsung client config
+[youtube] jNQXAC9IVRw: Downloading player 32ecd6ef-tcl
+[youtube] jNQXAC9IVRw: Downloading tv samsung player API JSON
+[youtube] jNQXAC9IVRw: Downloading visionos player API JSON
+[youtube] [jsc:node] Solving JS challenges using node
+[youtube] jNQXAC9IVRw: Downloading m3u8 information
+[info] jNQXAC9IVRw: Downloading 1 format(s): 251
+[info] Downloading video thumbnail 43 ...
+[info] Video Thumbnail 43 does not exist
+[info] Downloading video thumbnail 42 ...
+[info] Video Thumbnail 42 does not exist
+[info] Downloading video thumbnail 41 ...
+[info] Video Thumbnail 41 does not exist
+[info] Downloading video thumbnail 40 ...
+[info] Video Thumbnail 40 does not exist
+[info] Downloading video thumbnail 39 ...
+[info] Video Thumbnail 39 does not exist
+[info] Downloading video thumbnail 38 ...
+[info] Video Thumbnail 38 does not exist
+[info] Downloading video thumbnail 37 ...
+[info] Writing video thumbnail 37 to: {DIR}\Me at the zoo.webp
+[ThumbnailsConvertor] Converting thumbnail "{DIR}\Me at the zoo.webp" to jpg
+Deleting original file {DIR}\Me at the zoo.webp (pass -k to keep)
+[download] Destination: {DIR}\Me at the zoo.webm
+[download]   0.4% of  246.27KiB at  576.06KiB/s ETA 00:00
+[download]   1.2% of  246.27KiB at    1.28MiB/s ETA 00:00
+[download]   2.8% of  246.27KiB at    2.57MiB/s ETA 00:00
+[download]   6.1% of  246.27KiB at    4.98MiB/s ETA 00:00
+[download]  12.6% of  246.27KiB at    2.98MiB/s ETA 00:00
+[download]  25.6% of  246.27KiB at    3.26MiB/s ETA 00:00
+[download]  51.6% of  246.27KiB at    4.35MiB/s ETA 00:00
+[download] 100.0% of  246.27KiB at    6.29MiB/s ETA 00:00
+[download] 100% of  246.27KiB in 00:00:00 at 890.24KiB/s
+[ExtractAudio] Destination: {DIR}\Me at the zoo.mp3
+Deleting original file {DIR}\Me at the zoo.webm (pass -k to keep)
+[EmbedThumbnail] ffmpeg: Adding thumbnail to "{DIR}\Me at the zoo.mp3"

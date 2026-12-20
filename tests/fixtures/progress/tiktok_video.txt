@@ -1,0 +1,24 @@
+[TikTok] Extracting URL: https://www.tiktok.com/user/video/7720539843998043413
+[TikTok] 7720539843998043413: Downloading webpage
+[TikTok] Solving JS challenge using native Python implementation
+[TikTok] 7720539843998043413: Downloading webpage with challenge <redacted>
+[info] 7720539843998043413: Downloading 1 format(s): bytevc1_1080p_1048675-1
+[info] Downloading video thumbnail originCover ...
+[info] Writing video thumbnail originCover to: {DIR}\twitch： ZLOYn #стример #нарезки #twitch #злой #fyp  [1920p].image
+[ThumbnailsConvertor] Converting thumbnail "{DIR}\twitch： ZLOYn #стример #нарезки #twitch #злой #fyp  [1920p].image" to jpg
+Deleting original file {DIR}\twitch： ZLOYn #стример #нарезки #twitch #злой #fyp  [1920p].image (pass -k to keep)
+[download] Destination: {DIR}\twitch： ZLOYn #стример #нарезки #twitch #злой #fyp  [1920p].mp4
+[download]   0.0% of    2.06MiB at  Unknown B/s ETA Unknown
+[download]   0.1% of    2.06MiB at    2.63MiB/s ETA 00:00
+[download]   0.3% of    2.06MiB at    4.70MiB/s ETA 00:00
+[download]   0.7% of    2.06MiB at    6.09MiB/s ETA 00:00
+[download]   1.5% of    2.06MiB at    3.79MiB/s ETA 00:00
+[download]   3.0% of    2.06MiB at    1.09MiB/s ETA 00:01
+[download]   6.0% of    2.06MiB at    1.61MiB/s ETA 00:01
+[download]  12.1% of    2.06MiB at    1.85MiB/s ETA 00:00
+[download]  24.2% of    2.06MiB at    2.48MiB/s ETA 00:00
+[download]  48.5% of    2.06MiB at    3.64MiB/s ETA 00:00
+[download]  97.0% of    2.06MiB at    5.78MiB/s ETA 00:00
+[download] 100.0% of    2.06MiB at    5.92MiB/s ETA 00:00
+[download] 100% of    2.06MiB in 00:00:00 at 3.72MiB/s
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\twitch： ZLOYn #стример #нарезки #twitch #злой #fyp  [1920p].mp4"

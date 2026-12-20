@@ -1,0 +1,48 @@
+[twitch:vod] Extracting URL: https://www.twitch.tv/videos/2733270222
+[twitch:vod] 2733270222: Downloading stream metadata GraphQL
+[twitch:vod] 2733270222: Downloading video access_grant GraphQL
+[twitch:vod] 2733270222: Downloading m3u8 information
+[twitch:vod] 2733270222: Downloading storyboard metadata JSON
+[info] v2733270222: Downloading 1 format(s): 360p
+[info] Downloading video thumbnail 1 ...
+[info] Writing video thumbnail 1 to: {DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].jpg
+[ThumbnailsConvertor] Not converting thumbnail "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].jpg"; already is in target format jpg
+[hlsnative] Downloading m3u8 manifest
+[hlsnative] Total fragments: 3
+[download] Destination: {DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].mp4
+[download]   0.0% of ~   2.70MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   0.1% of ~   2.70MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   0.3% of ~   2.71MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   0.5% of ~   2.72MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   1.1% of ~   2.74MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   1.2% of ~   2.63MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   1.3% of ~   2.64MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   1.4% of ~   2.64MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   1.7% of ~   2.65MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   2.3% of ~   2.68MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   2.9% of ~   2.11MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   3.0% of ~   2.11MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   3.2% of ~   2.12MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   3.5% of ~   2.13MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   4.2% of ~   2.16MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   4.1% of ~   2.97MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   5.3% of ~   2.91MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   7.7% of ~   2.39MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   7.6% of ~   3.25MiB at    3.20KiB/s ETA Unknown (frag 0/3)
+[download]   9.4% of ~   3.28MiB at  623.39KiB/s ETA Unknown (frag 0/3)
+[download]  13.0% of ~   2.86MiB at  623.39KiB/s ETA Unknown (frag 0/3)
+[download]  13.0% of ~   3.82MiB at  623.39KiB/s ETA Unknown (frag 0/3)
+[download]  15.4% of ~   4.03MiB at  623.39KiB/s ETA Unknown (frag 0/3)
+[download]  19.7% of ~   3.80MiB at  623.39KiB/s ETA Unknown (frag 0/3)
+[download]  20.2% of ~   4.94MiB at  623.39KiB/s ETA Unknown (frag 0/3)
+[download]  22.5% of ~   5.53MiB at    2.27MiB/s ETA Unknown (frag 0/3)
+[download]  26.4% of ~   5.67MiB at    2.27MiB/s ETA Unknown (frag 0/3)
+[download]  26.4% of ~   7.19MiB at    2.27MiB/s ETA Unknown (frag 0/3)
+[download]  22.6% of ~   8.39MiB at    2.27MiB/s ETA Unknown (frag 1/3)
+[download]  53.6% of ~   3.81MiB at    2.27MiB/s ETA Unknown (frag 1/3)
+[download]  50.7% of ~   4.03MiB at    2.27MiB/s ETA Unknown (frag 2/3)
+[download]  82.7% of ~   2.89MiB at    2.27MiB/s ETA Unknown (frag 2/3)
+[download]  73.8% of ~   3.24MiB at    2.27MiB/s ETA Unknown (frag 3/3)
+[download] 100% of    2.39MiB in 00:00:00 at 9.67MiB/s
+[FixupM3u8] Fixing MPEG-TS in MP4 container of "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].mp4"
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Gaules - Merchan + CTA Momento KaBuM Teclado #2 - 17h22 - 27.03 [360p].mp4"

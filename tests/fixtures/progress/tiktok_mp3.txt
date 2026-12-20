@@ -1,0 +1,17 @@
+[TikTok] Extracting URL: https://www.tiktok.com/user/video/7720539843998043413
+[TikTok] 7720539843998043413: Downloading webpage
+[TikTok] Solving JS challenge using native Python implementation
+[TikTok] 7720539843998043413: Downloading webpage with challenge <redacted>
+[info] 7720539843998043413: Downloading 1 format(s): audio
+[download] Destination: {DIR}\twitch： ZLOYn #стример #нарезки #twitch #злой #fyp .mp3
+[download]   0.4% of  259.46KiB at  842.40KiB/s ETA 00:00
+[download]   1.2% of  259.46KiB at    1.80MiB/s ETA 00:00
+[download]   2.7% of  259.46KiB at    3.45MiB/s ETA 00:00
+[download]   5.8% of  259.46KiB at    6.22MiB/s ETA 00:00
+[download]  11.9% of  259.46KiB at    7.36MiB/s ETA 00:00
+[download]  24.3% of  259.46KiB at    2.58MiB/s ETA 00:00
+[download]  48.9% of  259.46KiB at    2.71MiB/s ETA 00:00
+[download]  98.3% of  259.46KiB at    3.60MiB/s ETA 00:00
+[download] 100.0% of  259.46KiB at    3.63MiB/s ETA 00:00
+[download] 100% of  259.46KiB in 00:00:00 at 498.49KiB/s
+[ExtractAudio] Not converting audio {DIR}\twitch： ZLOYn #стример #нарезки #twitch #злой #fyp .mp3; file is already in target format mp3

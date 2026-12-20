@@ -1,0 +1,69 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=jNQXAC9IVRw
+[youtube] jNQXAC9IVRw: Downloading webpage
+[youtube] jNQXAC9IVRw: Downloading tv samsung client config
+[youtube] jNQXAC9IVRw: Downloading player 32ecd6ef-tcl
+[youtube] jNQXAC9IVRw: Downloading tv samsung player API JSON
+[youtube] jNQXAC9IVRw: Downloading visionos player API JSON
+[youtube] [jsc:node] Solving JS challenges using node
+[youtube] jNQXAC9IVRw: Downloading m3u8 information
+[info] jNQXAC9IVRw: Downloading 1 format(s): 230+140
+[info] Downloading video thumbnail 43 ...
+[info] Video Thumbnail 43 does not exist
+[info] Downloading video thumbnail 42 ...
+[info] Video Thumbnail 42 does not exist
+[info] Downloading video thumbnail 41 ...
+[info] Video Thumbnail 41 does not exist
+[info] Downloading video thumbnail 40 ...
+[info] Video Thumbnail 40 does not exist
+[info] Downloading video thumbnail 39 ...
+[info] Video Thumbnail 39 does not exist
+[info] Downloading video thumbnail 38 ...
+[info] Video Thumbnail 38 does not exist
+[info] Downloading video thumbnail 37 ...
+[info] Writing video thumbnail 37 to: {DIR}\Me at the zoo [240p].webp
+[ThumbnailsConvertor] Converting thumbnail "{DIR}\Me at the zoo [240p].webp" to jpg
+Deleting original file {DIR}\Me at the zoo [240p].webp (pass -k to keep)
+[hlsnative] Downloading m3u8 manifest
+[hlsnative] Total fragments: 3
+[download] Destination: {DIR}\Me at the zoo [240p].f230.mp4
+[download] 100.0% of ~   1.00KiB at      0.00B/s ETA Unknown (frag 0/3)
+[download] 100.0% of ~   3.00KiB at      0.00B/s ETA Unknown (frag 0/3)
+[download]  77.8% of ~   9.00KiB at   41.85KiB/s ETA Unknown (frag 0/3)
+[download]  71.4% of ~  21.00KiB at   41.85KiB/s ETA Unknown (frag 0/3)
+[download]  68.9% of ~  45.00KiB at   41.85KiB/s ETA Unknown (frag 0/3)
+[download]  67.7% of ~  93.00KiB at   41.85KiB/s ETA Unknown (frag 0/3)
+[download]  59.3% of ~ 189.00KiB at   41.85KiB/s ETA Unknown (frag 0/3)
+[download]  16.7% of ~ 671.95KiB at   41.85KiB/s ETA Unknown (frag 1/3)
+[download]  67.3% of ~ 167.99KiB at  311.74KiB/s ETA Unknown (frag 1/3)
+[download]  67.8% of ~ 169.49KiB at  311.74KiB/s ETA Unknown (frag 1/3)
+[download]  69.0% of ~ 172.49KiB at  311.74KiB/s ETA Unknown (frag 1/3)
+[download]  71.1% of ~ 178.49KiB at  311.74KiB/s ETA Unknown (frag 1/3)
+[download]  75.1% of ~ 190.49KiB at  311.74KiB/s ETA Unknown (frag 1/3)
+[download]  81.6% of ~ 214.49KiB at  311.74KiB/s ETA Unknown (frag 1/3)
+[download]  84.2% of ~ 262.49KiB at  311.74KiB/s ETA Unknown (frag 1/3)
+[download]  44.6% of ~ 495.15KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download] 100.0% of ~ 222.05KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download] 100.0% of ~ 224.05KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download] 100.0% of ~ 228.05KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download] 100.0% of ~ 236.05KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download] 100.0% of ~ 252.05KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download] 100.0% of ~ 284.05KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download] 100.0% of ~ 348.05KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download] 100.0% of ~ 356.54KiB at  311.74KiB/s ETA Unknown (frag 2/3)
+[download]  72.5% of ~ 492.03KiB at  311.74KiB/s ETA Unknown (frag 3/3)
+[download] 100% of  356.54KiB in 00:00:00 at 2.02MiB/s
+[download] Destination: {DIR}\Me at the zoo [240p].f140.m4a
+[download]   0.3% of  302.04KiB at  Unknown B/s ETA Unknown
+[download]   1.0% of  302.04KiB at  Unknown B/s ETA Unknown
+[download]   2.3% of  302.04KiB at    5.80MiB/s ETA 00:00
+[download]   5.0% of  302.04KiB at    7.83MiB/s ETA 00:00
+[download]  10.3% of  302.04KiB at   13.13MiB/s ETA 00:00
+[download]  20.9% of  302.04KiB at   22.57MiB/s ETA 00:00
+[download]  42.0% of  302.04KiB at   38.74MiB/s ETA 00:00
+[download]  84.4% of  302.04KiB at   26.65MiB/s ETA 00:00
+[download] 100.0% of  302.04KiB at   26.61MiB/s ETA 00:00
+[download] 100% of  302.04KiB in 00:00:00 at 10.57MiB/s
+[Merger] Merging formats into "{DIR}\Me at the zoo [240p].mp4"
+Deleting original file {DIR}\Me at the zoo [240p].f230.mp4 (pass -k to keep)
+Deleting original file {DIR}\Me at the zoo [240p].f140.m4a (pass -k to keep)
+[EmbedThumbnail] mutagen: Adding thumbnail to "{DIR}\Me at the zoo [240p].mp4"

@@ -44,6 +44,13 @@ set_tests_properties(ProgressMonotonicity PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestProgressFixtures test_progress_fixtures.cpp)
+target_link_libraries(TestProgressFixtures PRIVATE UmlCore)
+add_test(NAME ProgressFixtures COMMAND TestProgressFixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/progress")
+set_tests_properties(ProgressFixtures PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 add_executable(TestCommandBuilderArgs test_command_builder_args.cpp)
 target_link_libraries(TestCommandBuilderArgs PRIVATE UmlCore)
 add_test(NAME CommandBuilderArgs COMMAND TestCommandBuilderArgs)
@@ -92,6 +99,7 @@ if(MSVC)
     target_compile_options(TestCleanupSafety PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
     target_compile_options(TestProgressMonotonicity PRIVATE /utf-8)
+    target_compile_options(TestProgressFixtures PRIVATE /utf-8)
     target_compile_options(TestCommandBuilderArgs PRIVATE /utf-8)
     target_compile_options(FakeEngineBinary PRIVATE /utf-8)
     target_compile_options(TestEngineUpdaterSafety PRIVATE /utf-8)
