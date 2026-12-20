@@ -204,7 +204,8 @@ QStringList CommandBuilder::buildCommand(
             } else {
                 args << "-f" << "bestvideo+bestaudio/best";
             }
-            args << "-S" << "fps,br";
+            // Prioritize highest resolution within the selected height cap, then fps and bitrate.
+            args << "-S" << "res,fps,br";
             args << "--merge-output-format" << "mp4";
         }
     }

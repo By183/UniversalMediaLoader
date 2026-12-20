@@ -338,6 +338,63 @@ void testFriendlyJsRuntimeHint(const QString &fakeExe) {
     }
 }
 
+void testQualitySelectionArgs(const QString &outDir) {
+    struct QualityCase {
+        const char *option;
+        const char *expectedFormat;
+    };
+    const QualityCase cases[] = {
+        {"1080p", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"},
+        {"720p",  "bestvideo[height<=720]+bestaudio/best[height<=720]/best"},
+        {"480p",  "bestvideo[height<=480]+bestaudio/best[height<=480]/best"},
+        {"360p",  "bestvideo[height<=360]+bestaudio/best[height<=360]/best"},
+        {"",      "bestvideo+bestaudio/best"},
+    };
+
+    for (const auto &tc : cases) {
+        const QStringList args = CommandBuilder::buildCommand(
+            QStringLiteral("https://example.com/watch?v=sample"),
+            QString::fromLatin1(tc.option),
+            DownloadMode::Video,
+            outDir);
+
+        const int fIdx = args.indexOf(QStringLiteral("-f"));
+        TEST_ASSERT(fIdx >= 0 && fIdx + 1 < args.size(),
+                    std::string("-f missing for quality ") + tc.option);
+        TEST_ASSERT(args[fIdx + 1] == QString::fromLatin1(tc.expectedFormat),
+                    std::string("unexpected -f for quality ") + tc.option +
+                    ": got " + args[fIdx + 1].toStdString());
+
+        const int sIdx = args.indexOf(QStringLiteral("-S"));
+        TEST_ASSERT(sIdx >= 0 && sIdx + 1 < args.size(),
+                    std::string("-S missing for quality ") + tc.option);
+        const QStringList sortTokens = args[sIdx + 1].split(',', Qt::SkipEmptyParts);
+        const int resIdx = sortTokens.indexOf(QStringLiteral("res"));
+        const int fpsIdx = sortTokens.indexOf(QStringLiteral("fps"));
+        const int brIdx = sortTokens.indexOf(QStringLiteral("br"));
+        TEST_ASSERT(resIdx >= 0,
+                    std::string("-S must include 'res' for quality ") + tc.option +
+                    ": got " + args[sIdx + 1].toStdString());
+        TEST_ASSERT(fpsIdx >= 0 && resIdx < fpsIdx,
+                    std::string("-S must rank 'res' before 'fps' for quality ") + tc.option +
+                    ": got " + args[sIdx + 1].toStdString());
+        TEST_ASSERT(brIdx >= 0 && fpsIdx < brIdx,
+                    std::string("-S must rank 'fps' before 'br' for quality ") + tc.option +
+                    ": got " + args[sIdx + 1].toStdString());
+    }
+
+    // Audio and Thumbnail modes must not pass video format sort flags.
+    for (DownloadMode mode : {DownloadMode::Audio, DownloadMode::Thumbnail}) {
+        const QStringList args = CommandBuilder::buildCommand(
+            QStringLiteral("https://example.com/watch?v=sample"),
+            QStringLiteral("1080p"),
+            mode,
+            outDir);
+        TEST_ASSERT(!args.contains(QStringLiteral("-S")),
+                    "-S must not be passed for non-video modes");
+    }
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -351,6 +408,7 @@ int main(int argc, char *argv[]) {
         checkEncodingArgs(DownloadMode::Thumbnail, "Thumbnail", tempDir.path());
 
         testJsRuntimeDetectionArgs(tempDir.path());
+        testQualitySelectionArgs(tempDir.path());
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));
