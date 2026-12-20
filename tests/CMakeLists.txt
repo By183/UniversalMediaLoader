@@ -108,6 +108,25 @@ set_tests_properties(ThemeConfigSafety PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestQualitySelectorUi
+    test_quality_selector_ui.cpp
+    ../src/MainWindow.cpp
+    ../src/SidebarWidget.cpp
+    ../src/ToggleSwitch.cpp
+    ../src/MainPanel.cpp
+    ../include/MainWindow.h
+    ../include/SidebarWidget.h
+    ../include/ToggleSwitch.h
+    ../include/MainPanel.h
+    ../resources/resources.qrc
+)
+target_link_libraries(TestQualitySelectorUi PRIVATE UmlCore Qt6::Widgets Qt6::Network)
+add_test(NAME QualitySelectorUi COMMAND TestQualitySelectorUi)
+set_tests_properties(QualitySelectorUi PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 add_executable(TestStartupToolsExtraction
     test_startup_tools_extraction.cpp
     fake_embedded_tools.rc

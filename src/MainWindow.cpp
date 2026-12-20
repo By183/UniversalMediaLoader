@@ -53,6 +53,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_mainPanel, &MainPanel::downloadRequested, this, &MainWindow::onStartDownload);
     connect(m_mainPanel, &MainPanel::pauseRequested, this, &MainWindow::onPauseRequested);
     connect(m_mainPanel, &MainPanel::cancelRequested, this, &MainWindow::onCancelRequested);
+    connect(m_mainPanel, &MainPanel::qualityChanged, this, [this](const QString &) {
+        saveConfig();
+    });
 
     connect(m_runner, &ProcessRunner::pauseStateChanged, this, &MainWindow::onPauseStateChanged);
     connect(m_runner, &ProcessRunner::progressUpdated, this, &MainWindow::onProgressUpdated);
@@ -107,6 +110,9 @@ void MainWindow::loadConfig() {
             if (obj.value("is_dark").isBool()) {
                 m_isDark = obj.value("is_dark").toBool(true);
             }
+            if (obj.value("quality").isString() && m_mainPanel) {
+                m_mainPanel->setSelectedQuality(obj.value("quality").toString());
+            }
         }
     }
 }
@@ -126,6 +132,7 @@ void MainWindow::saveConfig() {
     QJsonObject obj;
     obj[QStringLiteral("output_dir")] = m_sidebar ? m_sidebar->savePath() : QString();
     obj[QStringLiteral("is_dark")] = m_isDark;
+    obj[QStringLiteral("quality")] = m_mainPanel ? m_mainPanel->selectedQuality() : QStringLiteral("1080p");
     const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
 
     QSaveFile saveFile(finalPath);

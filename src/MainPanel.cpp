@@ -4,6 +4,7 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QDebug>
 
 MainPanel::MainPanel(QWidget *parent)
@@ -85,9 +86,17 @@ MainPanel::MainPanel(QWidget *parent)
 
     m_qualityCombo = new QComboBox(this);
     m_qualityCombo->setObjectName("QualityComboBox");
-    m_qualityCombo->addItems({"1080p", "720p", "480p", "360p"});
+    m_qualityCombo->addItem(QString::fromUtf8("Макс"), QStringLiteral("max"));
+    m_qualityCombo->addItem(QStringLiteral("1080p"), QStringLiteral("1080p"));
+    m_qualityCombo->addItem(QStringLiteral("720p"), QStringLiteral("720p"));
+    m_qualityCombo->addItem(QStringLiteral("480p"), QStringLiteral("480p"));
+    m_qualityCombo->addItem(QStringLiteral("360p"), QStringLiteral("360p"));
+    m_qualityCombo->setCurrentIndex(1); // Default to 1080p for backward compatibility
     m_qualityCombo->setFixedHeight(44);
     m_qualityCombo->setCursor(Qt::PointingHandCursor);
+    connect(m_qualityCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        emit qualityChanged(selectedQuality());
+    });
 
     m_thumbnailBtn = new QPushButton("🖼 Скачать превью", this);
     m_thumbnailBtn->setObjectName("ThumbnailButton");
@@ -272,7 +281,26 @@ QString MainPanel::customNameText() const {
 }
 
 QString MainPanel::selectedQuality() const {
-    return m_qualityCombo->currentText();
+    const QString token = m_qualityCombo->currentData(Qt::UserRole).toString();
+    return token.isEmpty() ? m_qualityCombo->currentText() : token;
+}
+
+void MainPanel::setSelectedQuality(const QString &quality) {
+    const QString trimmed = quality.trimmed();
+    int targetIdx = -1;
+    if (trimmed.compare(QStringLiteral("max"), Qt::CaseInsensitive) == 0 ||
+        trimmed.compare(QString::fromUtf8("Макс"), Qt::CaseInsensitive) == 0) {
+        targetIdx = m_qualityCombo->findData(QStringLiteral("max"), Qt::UserRole);
+    } else {
+        targetIdx = m_qualityCombo->findData(trimmed, Qt::UserRole);
+    }
+    if (targetIdx < 0) {
+        targetIdx = m_qualityCombo->findData(QStringLiteral("1080p"), Qt::UserRole);
+    }
+    if (targetIdx >= 0) {
+        const QSignalBlocker blocker(m_qualityCombo);
+        m_qualityCombo->setCurrentIndex(targetIdx);
+    }
 }
 
 QString MainPanel::timeStartText() const {
@@ -306,7 +334,6 @@ void MainPanel::setGuiDownloadingState(bool downloading) {
     m_isDownloading = downloading;
     m_urlInput->setEnabled(!downloading);
     m_nameInput->setEnabled(!downloading);
-    m_qualityCombo->setEnabled(!downloading);
     m_cropCheckBox->setEnabled(!downloading);
     m_timeStartInput->setEnabled(!downloading);
     m_timeEndInput->setEnabled(!downloading);
@@ -328,6 +355,7 @@ void MainPanel::setUpdatingEngineState(bool updating) {
 
 void MainPanel::updateActionButtonsState() {
     const bool canStartDownload = !m_isDownloading && !m_isUpdatingEngine;
+    m_qualityCombo->setEnabled(canStartDownload);
     m_thumbnailBtn->setEnabled(canStartDownload);
     m_audioOnlyBtn->setEnabled(canStartDownload);
     m_downloadBtn->setEnabled(canStartDownload);

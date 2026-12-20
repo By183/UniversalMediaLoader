@@ -22,6 +22,7 @@ public:
     void setUrlText(const QString &url);
     QString customNameText() const;
     QString selectedQuality() const;
+    void setSelectedQuality(const QString &quality);
     QString timeStartText() const;
     QString timeEndText() const;
     void setCropTime(const QString &start, const QString &end);
@@ -40,11 +41,13 @@ public:
     QPushButton* thumbnailButton() const { return m_thumbnailBtn; }
     QPushButton* pauseButton() const { return m_pauseBtn; }
     QPushButton* cancelButton() const { return m_cancelBtn; }
+    QComboBox* qualityCombo() const { return m_qualityCombo; }
 
 signals:
     void downloadRequested(DownloadMode mode);
     void pauseRequested();
     void cancelRequested();
+    void qualityChanged(const QString &quality);
 
 private slots:
     void onPasteClicked();
