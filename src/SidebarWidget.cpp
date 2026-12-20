@@ -70,7 +70,9 @@ protected:
 };
 
 SidebarWidget::SidebarWidget(QWidget *parent)
-    : QWidget(parent)
+    : QWidget(parent),
+      m_isUpdatingEngine(false),
+      m_isDownloadActive(false)
 {
     setObjectName("SidebarWidget");
     setAttribute(Qt::WA_StyledBackground, true);
@@ -233,9 +235,19 @@ void SidebarWidget::setSavePath(const QString &path) {
 }
 
 void SidebarWidget::setUpdatingEngineState(bool updating) {
+    m_isUpdatingEngine = updating;
+    updateEngineButtonState();
+}
+
+void SidebarWidget::setDownloadActiveState(bool active) {
+    m_isDownloadActive = active;
+    updateEngineButtonState();
+}
+
+void SidebarWidget::updateEngineButtonState() {
     if (m_btnUpdateEngine) {
-        m_btnUpdateEngine->setEnabled(!updating);
-        m_btnUpdateEngine->setText(updating ? "🔄  Обновление..." : "🔄  Обновить движок");
+        m_btnUpdateEngine->setEnabled(!m_isUpdatingEngine && !m_isDownloadActive);
+        m_btnUpdateEngine->setText(m_isUpdatingEngine ? "🔄  Обновление..." : "🔄  Обновить движок");
     }
 }
 

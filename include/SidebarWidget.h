@@ -16,7 +16,9 @@ public:
     void setSavePath(const QString &path);
     QString savePath() const { return m_savePath; }
     void setUpdatingEngineState(bool updating);
+    void setDownloadActiveState(bool active);
     void setThemeChecked(bool isDark);
+    QPushButton* updateEngineButton() const { return m_btnUpdateEngine; }
 
 signals:
     void themeToggled(bool isDark);
@@ -25,6 +27,7 @@ signals:
     void updateEngineRequested();
 
 private:
+    void updateEngineButtonState();
     QFrame* createSeparator();
     QString shortenPath(const QString &path, int maxLength = 28);
 
@@ -32,6 +35,8 @@ private:
     QLabel *m_pathLabel;
     QPushButton *m_btnUpdateEngine;
     ToggleSwitch *m_themeSwitch;
+    bool m_isUpdatingEngine;
+    bool m_isDownloadActive;
 };
 
 #endif // SIDEBARWIDGET_H

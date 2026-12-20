@@ -7,7 +7,9 @@
 #include <QDebug>
 
 MainPanel::MainPanel(QWidget *parent)
-    : QWidget(parent)
+    : QWidget(parent),
+      m_isDownloading(false),
+      m_isUpdatingEngine(false)
 {
     setObjectName("MainPanelWidget");
     setAttribute(Qt::WA_StyledBackground, true);
@@ -301,12 +303,10 @@ void MainPanel::setProgress(int percent, bool isIndeterminate) {
 }
 
 void MainPanel::setGuiDownloadingState(bool downloading) {
+    m_isDownloading = downloading;
     m_urlInput->setEnabled(!downloading);
     m_nameInput->setEnabled(!downloading);
     m_qualityCombo->setEnabled(!downloading);
-    m_thumbnailBtn->setEnabled(!downloading);
-    m_audioOnlyBtn->setEnabled(!downloading);
-    m_downloadBtn->setEnabled(!downloading);
     m_cropCheckBox->setEnabled(!downloading);
     m_timeStartInput->setEnabled(!downloading);
     m_timeEndInput->setEnabled(!downloading);
@@ -318,6 +318,19 @@ void MainPanel::setGuiDownloadingState(bool downloading) {
     if (!downloading) {
         m_pauseBtn->setText("⏸ Пауза");
     }
+    updateActionButtonsState();
+}
+
+void MainPanel::setUpdatingEngineState(bool updating) {
+    m_isUpdatingEngine = updating;
+    updateActionButtonsState();
+}
+
+void MainPanel::updateActionButtonsState() {
+    const bool canStartDownload = !m_isDownloading && !m_isUpdatingEngine;
+    m_thumbnailBtn->setEnabled(canStartDownload);
+    m_audioOnlyBtn->setEnabled(canStartDownload);
+    m_downloadBtn->setEnabled(canStartDownload);
 }
 
 void MainPanel::setPausedState(bool isPaused) {

@@ -19,7 +19,7 @@
 #include "CommandBuilder.h"
 
 MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent), m_isDark(true),
+    : QMainWindow(parent), m_isDark(true), m_isDownloadActive(false),
       m_runner(new ProcessRunner(this)),
       m_updater(new EngineUpdater(this))
 {
@@ -60,7 +60,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_updater, &EngineUpdater::statusEmitted, m_mainPanel, &MainPanel::setStatus);
     connect(m_updater, &EngineUpdater::logEmitted, m_mainPanel, &MainPanel::appendLog);
     connect(m_updater, &EngineUpdater::finished, this, [this](bool success, const QString &message) {
+        Q_UNUSED(success);
         m_sidebar->setUpdatingEngineState(false);
+        m_mainPanel->setUpdatingEngineState(false);
         m_mainPanel->setStatus(message);
         m_mainPanel->appendLog(message);
     });
@@ -77,6 +79,10 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 }
 
 QString MainWindow::getConfigPath() const {
+    const QString envPath = qEnvironmentVariable("UML_CONFIG_PATH");
+    if (!envPath.isEmpty()) {
+        return envPath;
+    }
     return QDir::homePath() + "/.uml_config.json";
 }
 
@@ -143,7 +149,7 @@ void MainWindow::onOpenFolder() {
 }
 
 void MainWindow::onUpdateEngineRequested() {
-    if (m_runner->isRunning()) {
+    if (m_isDownloadActive || m_runner->isRunning() || m_runner->isPaused()) {
         m_mainPanel->setStatus("⚠  Нельзя обновлять движок во время скачивания!");
         return;
     }
@@ -152,6 +158,7 @@ void MainWindow::onUpdateEngineRequested() {
         return;
     }
     m_sidebar->setUpdatingEngineState(true);
+    m_mainPanel->setUpdatingEngineState(true);
     m_mainPanel->clearLog();
     m_updater->startUpdate();
 }
@@ -162,7 +169,7 @@ void MainWindow::onStartDownload(DownloadMode mode) {
         return;
     }
 
-    if (m_runner->isRunning()) {
+    if (m_isDownloadActive || m_runner->isRunning() || m_runner->isPaused()) {
         m_mainPanel->setStatus("⚠  Загрузка уже выполняется!");
         return;
     }
@@ -202,7 +209,9 @@ void MainWindow::onStartDownload(DownloadMode mode) {
 
     QStringList args = CommandBuilder::buildCommand(url, quality, mode, outputDir, customName, timeStart, timeEnd);
 
+    m_isDownloadActive = true;
     m_mainPanel->setGuiDownloadingState(true);
+    m_sidebar->setDownloadActiveState(true);
     m_mainPanel->setPausedState(false);
     m_mainPanel->setProgress(0);
 
@@ -217,6 +226,16 @@ void MainWindow::onStartDownload(DownloadMode mode) {
     m_mainPanel->appendLog(QString("📂  Папка: %1").arg(outputDir));
 
     m_runner->startDownload(args, outputDir);
+
+    // If QProcess failed to start (e.g. yt-dlp.exe missing), QProcess::finished will not fire;
+    // re-enable buttons immediately so the UI can never stay stuck disabled.
+    if (m_isDownloadActive && !m_runner->isRunning() && !m_runner->isPaused()) {
+        m_isDownloadActive = false;
+        m_mainPanel->setGuiDownloadingState(false);
+        m_sidebar->setDownloadActiveState(false);
+        m_mainPanel->setStatus("❌  Не удалось запустить yt-dlp.exe — проверьте или обновите движок");
+        m_mainPanel->appendLog("❌  Не удалось запустить процесс yt-dlp.exe");
+    }
 }
 
 void MainWindow::onPauseRequested() {
@@ -271,8 +290,10 @@ void MainWindow::onLogEmitted(const QString &rawLine) {
 }
 
 void MainWindow::onProcessFinished(bool success, int exitCode) {
+    m_isDownloadActive = false;
     m_mainPanel->setGuiDownloadingState(false);
     m_mainPanel->setPausedState(false);
+    m_sidebar->setDownloadActiveState(false);
     if (exitCode == -1) {
         m_mainPanel->setProgress(0, false);
         m_mainPanel->setStatus("✕  Загрузка отменена");

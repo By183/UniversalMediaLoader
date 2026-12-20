@@ -37,6 +37,7 @@ private:
     void saveConfig();
 
     bool m_isDark;
+    bool m_isDownloadActive;
     QString m_lastStatusMessage;
     QWidget *m_centralWidget;
     SidebarWidget *m_sidebar;

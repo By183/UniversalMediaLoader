@@ -31,6 +31,7 @@ public:
     void appendLog(const QString &message);
     void clearLog();
     void setGuiDownloadingState(bool downloading);
+    void setUpdatingEngineState(bool updating);
     void setPausedState(bool isPaused);
     void parseAndSetTimestampFromUrl(const QString &url);
 
@@ -50,6 +51,8 @@ private slots:
     void onCropToggled(bool checked);
 
 private:
+    void updateActionButtonsState();
+
     QLineEdit *m_urlInput;
     QPushButton *m_pasteBtn;
     QLineEdit *m_nameInput;
@@ -66,6 +69,8 @@ private:
     QProgressBar *m_progressBar;
     QLabel *m_statusLabel;
     QPlainTextEdit *m_logEdit;
+    bool m_isDownloading;
+    bool m_isUpdatingEngine;
 };
 
 #endif // MAINPANEL_H
