@@ -177,6 +177,7 @@ QStringList CommandBuilder::buildCommand(
         args << "--ffmpeg-location" << ffmpegDir;
     }
 
+    QString cropSuffix;
     if (mode != DownloadMode::Thumbnail) {
         // Time-cropping section handling
         QString formattedStart = formatTimestamp(timeStart);
@@ -188,6 +189,15 @@ QStringList CommandBuilder::buildCommand(
             args << "--download-sections" << QString("*%1-%2").arg(startSpec, endSpec);
             args << "--force-keyframes-at-cuts";
             args << "--postprocessor-args" << "ffmpeg:-avoid_negative_ts make_zero -fflags +genpts -async 1 -fps_mode cfr";
+
+            // Build a Windows-safe range suffix so cropped downloads do not collide with full downloads.
+            QString safeStart = startSpec;
+            safeStart.replace(':', '-');
+            safeStart = sanitizeFilename(safeStart);
+            QString safeEnd = formattedEnd.isEmpty() ? QStringLiteral("end") : formattedEnd;
+            safeEnd.replace(':', '-');
+            safeEnd = sanitizeFilename(safeEnd);
+            cropSuffix = QStringLiteral(" [%1_%2]").arg(safeStart, safeEnd);
         }
 
         if (mode == DownloadMode::Audio) {
@@ -223,9 +233,9 @@ QStringList CommandBuilder::buildCommand(
         if (mode == DownloadMode::Thumbnail) {
             outputTemplate = QDir(outputDir).filePath("%(title)s_preview.%(ext)s");
         } else if (mode == DownloadMode::Audio) {
-            outputTemplate = QDir(outputDir).filePath("%(title)s.%(ext)s");
+            outputTemplate = QDir(outputDir).filePath("%(title)s" + cropSuffix + ".%(ext)s");
         } else {
-            outputTemplate = QDir(outputDir).filePath("%(title)s [%(height)sp].%(ext)s");
+            outputTemplate = QDir(outputDir).filePath("%(title)s [%(height)sp]" + cropSuffix + ".%(ext)s");
         }
     }
 

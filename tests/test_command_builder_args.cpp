@@ -395,6 +395,85 @@ void testQualitySelectionArgs(const QString &outDir) {
     }
 }
 
+void testCropOutputFilenameArgs(const QString &outDir) {
+    auto extractOutputArg = [](const QStringList &args) -> QString {
+        const int idx = args.indexOf(QStringLiteral("-o"));
+        TEST_ASSERT(idx >= 0 && idx + 1 < args.size(), "-o argument missing");
+        return args[idx + 1];
+    };
+    auto extractFileNamePart = [](const QString &fullTemplate) -> QString {
+        const int sep = qMax(fullTemplate.lastIndexOf('\\'), fullTemplate.lastIndexOf('/'));
+        return (sep >= 0) ? fullTemplate.mid(sep + 1) : fullTemplate;
+    };
+    auto assertWindowsSafeFilename = [](const QString &fileNamePart) {
+        const QString invalid = QStringLiteral(":*?\"<>|\\/");
+        for (QChar ch : invalid) {
+            TEST_ASSERT(!fileNamePart.contains(ch),
+                        "output filename template contains invalid Windows char '" +
+                        std::string(1, ch.toLatin1()) + "': " + fileNamePart.toStdString());
+        }
+    };
+
+    const QString url = QStringLiteral("https://example.com/watch?v=sample");
+
+    // 1. Video full vs cropped must produce distinct output templates, keeping --force-keyframes-at-cuts.
+    const QStringList fullVideo = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, outDir);
+    const QStringList cropVideoA = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, outDir,
+                                                                QString(), QStringLiteral("00:05:00"), QStringLiteral("00:05:10"));
+    const QStringList cropVideoB = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, outDir,
+                                                                QString(), QStringLiteral("00:05:10"), QStringLiteral("00:05:25"));
+    const QString outFullVideo = extractOutputArg(fullVideo);
+    const QString outCropA = extractOutputArg(cropVideoA);
+    const QString outCropB = extractOutputArg(cropVideoB);
+
+    TEST_ASSERT(outCropA != outFullVideo,
+                "cropped video output must differ from full video output: " + outCropA.toStdString());
+    TEST_ASSERT(outCropA != outCropB,
+                "different crop ranges must produce distinct output paths");
+    TEST_ASSERT(cropVideoA.contains(QStringLiteral("--force-keyframes-at-cuts")),
+                "--force-keyframes-at-cuts must remain enabled when cropping");
+
+    const QString nameCropA = extractFileNamePart(outCropA);
+    assertWindowsSafeFilename(nameCropA);
+    TEST_ASSERT(nameCropA.contains(QStringLiteral("[00-05-00_00-05-10]")),
+                "cropped video filename must include Windows-safe range suffix: got " + nameCropA.toStdString());
+    TEST_ASSERT(nameCropA.endsWith(QStringLiteral(".%(ext)s")),
+                "cropped video filename must end with .%(ext)s: got " + nameCropA.toStdString());
+
+    // 2. Open-ended ranges: start-only -> [00-05-00_end], end-only -> [00-00-00_00-15-00].
+    const QStringList cropStartOnly = CommandBuilder::buildCommand(url, QStringLiteral("720p"), DownloadMode::Video, outDir,
+                                                                   QString(), QStringLiteral("00:05:00"), QString());
+    const QString nameStartOnly = extractFileNamePart(extractOutputArg(cropStartOnly));
+    assertWindowsSafeFilename(nameStartOnly);
+    TEST_ASSERT(nameStartOnly.contains(QStringLiteral("[00-05-00_end]")),
+                "start-only crop must use _end suffix: got " + nameStartOnly.toStdString());
+
+    const QStringList cropEndOnly = CommandBuilder::buildCommand(url, QStringLiteral("720p"), DownloadMode::Video, outDir,
+                                                                 QString(), QString(), QStringLiteral("00:15:00"));
+    const QString nameEndOnly = extractFileNamePart(extractOutputArg(cropEndOnly));
+    assertWindowsSafeFilename(nameEndOnly);
+    TEST_ASSERT(nameEndOnly.contains(QStringLiteral("[00-00-00_00-15-00]")),
+                "end-only crop must use 00-00-00_ prefix: got " + nameEndOnly.toStdString());
+
+    // 3. Audio full vs cropped must also produce distinct output templates.
+    const QStringList fullAudio = CommandBuilder::buildCommand(url, QStringLiteral("360p"), DownloadMode::Audio, outDir);
+    const QStringList cropAudio = CommandBuilder::buildCommand(url, QStringLiteral("360p"), DownloadMode::Audio, outDir,
+                                                               QString(), QStringLiteral("00:01:00"), QStringLiteral("00:01:30"));
+    const QString nameCropAudio = extractFileNamePart(extractOutputArg(cropAudio));
+    assertWindowsSafeFilename(nameCropAudio);
+    TEST_ASSERT(extractOutputArg(cropAudio) != extractOutputArg(fullAudio),
+                "cropped audio output must differ from full audio output");
+    TEST_ASSERT(nameCropAudio.contains(QStringLiteral("[00-01-00_00-01-30]")),
+                "cropped audio filename must include range suffix: got " + nameCropAudio.toStdString());
+
+    // 4. Explicit custom name must be preserved verbatim (no time-range suffix).
+    const QStringList customCrop = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, outDir,
+                                                                QStringLiteral("my_clip"), QStringLiteral("00:05:00"), QStringLiteral("00:05:10"));
+    const QString nameCustomCrop = extractFileNamePart(extractOutputArg(customCrop));
+    TEST_ASSERT(nameCustomCrop == QStringLiteral("my_clip.%(ext)s"),
+                "custom filename must be preserved verbatim when cropping: got " + nameCustomCrop.toStdString());
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -409,6 +488,7 @@ int main(int argc, char *argv[]) {
 
         testJsRuntimeDetectionArgs(tempDir.path());
         testQualitySelectionArgs(tempDir.path());
+        testCropOutputFilenameArgs(tempDir.path());
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));
