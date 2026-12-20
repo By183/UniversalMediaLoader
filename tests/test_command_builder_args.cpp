@@ -412,7 +412,7 @@ void testCropOutputFilenameArgs(const QString &outDir) {
     auto assertWindowsSafeFilename = [](const QString &fileNamePart) {
         // Strip yt-dlp template fields such as %(title)s or %(height& [{}p]|)s before checking
         // literal characters for Windows-invalid path characters.
-        static const QRegularExpression ytDlpFieldRe(QStringLiteral(R"(%\([^)]*\)s)"));
+        static const QRegularExpression ytDlpFieldRe(QStringLiteral(R"(%\([^)]*\)(?:\.\d+)?s)"));
         QString literalPart = fileNamePart;
         literalPart.remove(ytDlpFieldRe);
         const QString invalid = QStringLiteral(":*?\"<>|\\/");
@@ -620,7 +620,7 @@ void testMaxQualityAndConditionalHeightTemplate(const QString &outDir) {
         TEST_ASSERT(!fullName.contains(QStringLiteral("[%(height)sp]")),
                     "raw [%(height)sp] must not be used in video filename template: got " +
                     fullName.toStdString());
-        TEST_ASSERT(fullName == QStringLiteral("%(title)s%(height& [{}p]|)s.%(ext)s"),
+        TEST_ASSERT(fullName == QStringLiteral("%(title).120s%(height& [{}p]|)s.%(ext)s"),
                     "unexpected full video filename template for " + q.toStdString() +
                     ": got " + fullName.toStdString());
 
@@ -630,17 +630,17 @@ void testMaxQualityAndConditionalHeightTemplate(const QString &outDir) {
         TEST_ASSERT(!cropName.contains(QStringLiteral("[%(height)sp]")),
                     "raw [%(height)sp] must not be used in cropped video filename template: got " +
                     cropName.toStdString());
-        TEST_ASSERT(cropName == QStringLiteral("%(title)s%(height& [{}p]|)s [00-00-10_00-00-20].%(ext)s"),
+        TEST_ASSERT(cropName == QStringLiteral("%(title).120s%(height& [{}p]|)s [00-00-10_00-00-20].%(ext)s"),
                     "unexpected cropped video filename template for " + q.toStdString() +
                     ": got " + cropName.toStdString());
     }
 
     // 3. Audio, Thumbnail, and custom filename templates remain unchanged.
     TEST_ASSERT(extractFileNamePart(CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Audio, outDir)) ==
-                QStringLiteral("%(title)s.%(ext)s"),
+                QStringLiteral("%(title).120s.%(ext)s"),
                 "audio filename template changed unexpectedly");
     TEST_ASSERT(extractFileNamePart(CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Thumbnail, outDir)) ==
-                QStringLiteral("%(title)s_preview.%(ext)s"),
+                QStringLiteral("%(title).120s_preview.%(ext)s"),
                 "thumbnail filename template changed unexpectedly");
     TEST_ASSERT(extractFileNamePart(CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Video, outDir, QStringLiteral("my_clip"))) ==
                 QStringLiteral("my_clip.%(ext)s"),
@@ -704,6 +704,46 @@ void testHostBasedPlatformDetection(const QString &outDir) {
     }
 }
 
+
+void testTitleLengthCapForMaxPath(const QString &outDir) {
+    auto extractFileNamePart = [](const QStringList &args) -> QString {
+        const int idx = args.indexOf(QStringLiteral("-o"));
+        TEST_ASSERT(idx >= 0 && idx + 1 < args.size(), "-o argument missing");
+        const QString fullTemplate = args[idx + 1];
+        const int sep = qMax(fullTemplate.lastIndexOf('\\'), fullTemplate.lastIndexOf('/'));
+        return (sep >= 0) ? fullTemplate.mid(sep + 1) : fullTemplate;
+    };
+
+    const QString url = QStringLiteral("https://example.com/watch?v=longtitle");
+
+    // 1. All auto-generated templates cap %(title)s to 120 chars and avoid global --trim-filenames
+    //    so height, crop range, and _preview suffixes are never truncated.
+    const QList<QStringList> autoCases = {
+        CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Video, outDir),
+        CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, outDir, QString(),
+                                     QStringLiteral("00:05:00"), QStringLiteral("00:05:10")),
+        CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Audio, outDir),
+        CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Audio, outDir, QString(),
+                                     QStringLiteral("00:01:00"), QStringLiteral("00:01:30")),
+        CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Thumbnail, outDir)
+    };
+    for (const QStringList &args : autoCases) {
+        TEST_ASSERT(!args.contains(QStringLiteral("--trim-filenames")),
+                    "--trim-filenames must not be used (it can chop suffixes)");
+        const QString name = extractFileNamePart(args);
+        TEST_ASSERT(name.startsWith(QStringLiteral("%(title).120s")),
+                    "auto filename template must cap title with %(title).120s: got " + name.toStdString());
+        TEST_ASSERT(!name.contains(QStringLiteral("%(title)s")),
+                    "unbounded %(title)s must not be used: got " + name.toStdString());
+    }
+
+    // 2. Explicit custom filename remains untouched by %(title).120s.
+    const QStringList customArgs = CommandBuilder::buildCommand(
+        url, QStringLiteral("max"), DownloadMode::Video, outDir, QStringLiteral("custom_clip"));
+    TEST_ASSERT(extractFileNamePart(customArgs) == QStringLiteral("custom_clip.%(ext)s"),
+                "custom filename template must stay unchanged");
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -722,6 +762,7 @@ int main(int argc, char *argv[]) {
         testCropPreservesVideoStreamArgs(tempDir.path());
         testMaxQualityAndConditionalHeightTemplate(tempDir.path());
         testHostBasedPlatformDetection(tempDir.path());
+        testTitleLengthCapForMaxPath(tempDir.path());
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));

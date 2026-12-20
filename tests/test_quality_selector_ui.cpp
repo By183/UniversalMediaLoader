@@ -131,7 +131,7 @@ void testMaxSelectionCommandWiring() {
 
     const int oIdx = args.indexOf(QStringLiteral("-o"));
     TEST_ASSERT(oIdx >= 0 && oIdx + 1 < args.size() &&
-                args[oIdx + 1].endsWith(QStringLiteral("%(title)s%(height& [{}p]|)s.%(ext)s")),
+                args[oIdx + 1].endsWith(QStringLiteral("%(title).120s%(height& [{}p]|)s.%(ext)s")),
                 "Max UI selection must use conditional height output template");
 }
 

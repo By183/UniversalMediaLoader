@@ -246,12 +246,14 @@ QStringList CommandBuilder::buildCommand(
             outputTemplate = QDir(outputDir).filePath(sanitized + ".%(ext)s");
         }
     } else {
+        // Cap %(title)s to 120 Unicode characters to avoid Windows MAX_PATH failures on long
+        // third-party post titles while keeping height, crop-range, and _preview suffixes intact.
         if (mode == DownloadMode::Thumbnail) {
-            outputTemplate = QDir(outputDir).filePath("%(title)s_preview.%(ext)s");
+            outputTemplate = QDir(outputDir).filePath("%(title).120s_preview.%(ext)s");
         } else if (mode == DownloadMode::Audio) {
-            outputTemplate = QDir(outputDir).filePath("%(title)s" + cropSuffix + ".%(ext)s");
+            outputTemplate = QDir(outputDir).filePath("%(title).120s" + cropSuffix + ".%(ext)s");
         } else {
-            outputTemplate = QDir(outputDir).filePath("%(title)s%(height& [{}p]|)s" + cropSuffix + ".%(ext)s");
+            outputTemplate = QDir(outputDir).filePath("%(title).120s%(height& [{}p]|)s" + cropSuffix + ".%(ext)s");
         }
     }
 
