@@ -500,6 +500,39 @@ void testYoutubeHlsFrag0InitSpike() {
     TEST_ASSERT(std::abs(pcts.last() - 100.0) <= 0.1, "must end at 100%");
 }
 
+void testTwitchConcurrentFrag0NoZeroPlateauAndInFlightCap() {
+    DownloadProgressAggregator agg;
+    const QStringList lines = {
+        "[twitch:vod] Extracting URL: https://www.twitch.tv/videos/2733270222",
+        "[info] v2733270222: Downloading 1 format(s): 360p",
+        "[hlsnative] Total fragments: 3",
+        "[download] Destination: C:\\out\\TwitchClip [360p].mp4",
+        "[download]   0.2% of ~ 617.98KiB at    5.53KiB/s ETA Unknown (frag 0/3)",
+        "[download]   4.7% of ~ 662.98KiB at    5.53KiB/s ETA Unknown (frag 0/3)",
+        "[download]  22.6% of ~   1.16MiB at  356.47KiB/s ETA Unknown (frag 0/3)",
+        "[download]  18.8% of ~   1.39MiB at  356.47KiB/s ETA Unknown (frag 1/3)",
+        "[download] 100.0% of ~   1.02MiB at    1.11MiB/s ETA 00:00 (frag 3/3)",
+        "[download] 100% of    1.02MiB in 00:00:00 at 3.35MiB/s",
+    };
+
+    QVector<double> pcts;
+    for (const QString &line : lines) {
+        const ParsedProgress p = agg.processLine(line);
+        if (p.hasPercentage) pcts.append(p.percentage);
+    }
+
+    assertMonotonicSequence(pcts, "twitch-concurrent-frag0");
+    TEST_ASSERT(pcts.size() == 6, "expected 6 percentage events");
+    TEST_ASSERT(pcts[0] > 0.1 && pcts[0] < 1.0,
+                "Twitch concurrent frag 0/3 must advance immediately (>0%), got " + std::to_string(pcts[0]));
+    TEST_ASSERT(std::abs(pcts[2] - 22.6) <= 0.1,
+                "Twitch concurrent frag 0/3 must reach 22.6% without zero-plateau, got " + std::to_string(pcts[2]));
+    TEST_ASSERT(pcts[4] <= 99.9 + kEps && pcts[4] < 100.0 - kEps,
+                "in-flight (frag 3/3) 100.0% must cap at 99.9% until summary line, got " + std::to_string(pcts[4]));
+    TEST_ASSERT(std::abs(pcts[5] - 100.0) <= kEps,
+                "final completion summary must reach 100.0%, got " + std::to_string(pcts[5]));
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -526,6 +559,7 @@ int main(int argc, char *argv[]) {
         {"audio-only-with-extract-audio", testAudioOnlyWithExtractAudio},
         {"pause-resume-mid-item-process-runner", testPauseResumeMidItemProcessRunner},
         {"youtube-hls-frag0-init-spike", testYoutubeHlsFrag0InitSpike},
+        {"twitch-concurrent-frag0-no-zero-plateau-and-inflight-cap", testTwitchConcurrentFrag0NoZeroPlateauAndInFlightCap},
     };
 
     int passed = 0;

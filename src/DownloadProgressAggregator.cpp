@@ -356,29 +356,48 @@ ParsedProgress DownloadProgressAggregator::processLine(const QString &line) {
 
         StreamInfo &cur = m_streams[m_currentStreamIndex];
         double rawStreamPct = qBound(0.0, parsed.percentage, 100.0);
+        const double currentTotal = parseBytes(parsed.sizeStr);
 
         // On HLS/DASH fragmented streams (notably YouTube fMP4 where frag 0/N is a ~1 KiB init
         // segment), yt-dlp extrapolates total size from fragments seen so far and prints lines
         // such as "100.0% of ~ 1.00KiB ... (frag 0/46)" on byte 1 or 84-100% on frag 1..2/3.
-        // Cap raw stream percentage by (fragIdx / fragTotal) * 100 so early fragments cannot
-        // prematurely latch the monotonic high-water mark to the stream's end cap.
+        // Cap raw stream percentage by completed+in-flight fragment ratio:
+        // - Sequential streams: fragIdx / fragTotal (0% during frag 0/N init segment).
+        // - Twitch (--concurrent-fragments 10): up to 10 fragments transfer bytes in parallel
+        //   while fragIdx (completed count) is still 0, so allow (fragIdx + 10) / fragTotal
+        //   unless frag 0 reports a tiny (<64 KiB) 99%+ init-header spike.
         static QRegularExpression rxInlineFrag(
             R"(\(frag\s+(\d+)/(\d+)\))",
             QRegularExpression::CaseInsensitiveOption);
         const QRegularExpressionMatch fragMatch = rxInlineFrag.match(line);
+        const bool hasInlineFrag = fragMatch.hasMatch();
         bool hasIncompleteInlineFrag = false;
-        if (fragMatch.hasMatch()) {
+        if (hasInlineFrag) {
             const int fragIdx = fragMatch.captured(1).toInt();
             const int fragTotal = fragMatch.captured(2).toInt();
             if (fragTotal > 0 && fragIdx >= 0 && fragIdx <= fragTotal) {
+                const bool isTinyInitSpike =
+                    (fragIdx == 0 && currentTotal > 0.0 && currentTotal < 65536.0 && rawStreamPct >= 99.0);
+                const int concurrentAllowance = (m_isTwitchContext && !isTinyInitSpike) ? 10 : 0;
+                const int effectiveFrag = qMin(fragTotal, fragIdx + concurrentAllowance);
                 const double fragCapPct =
-                    (100.0 * static_cast<double>(fragIdx)) / static_cast<double>(fragTotal);
+                    (100.0 * static_cast<double>(effectiveFrag)) / static_cast<double>(fragTotal);
                 rawStreamPct = qMin(rawStreamPct, fragCapPct);
                 hasIncompleteInlineFrag = (fragIdx < fragTotal);
             }
         }
 
-        const double currentTotal = parseBytes(parsed.sizeStr);
+        // Keep in-flight ETA / approximate ("~") / inline-fragment ticks at <= 99.9% (matching
+        // live ffmpeg crop progress) so 100.0% is emitted only when the stream's final completion
+        // summary ("[download] 100% of <size> in <time>") or AlreadyDownloaded arrives.
+        const bool isInFlightProgress =
+            (parsed.type == ProgressType::ProgressWithEta) ||
+            hasInlineFrag ||
+            line.contains(QStringLiteral(" of ~"));
+        if (isInFlightProgress && rawStreamPct > 99.9) {
+            rawStreamPct = 99.9;
+        }
+
         if (currentTotal > 0.0) {
             cur.totalBytes = currentTotal;
             cur.downloadedBytes = (currentTotal * rawStreamPct) / 100.0;
