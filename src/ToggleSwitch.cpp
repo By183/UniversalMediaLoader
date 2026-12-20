@@ -2,6 +2,7 @@
 #include <QPainter>
 #include <QMouseEvent>
 #include <QFontMetrics>
+#include <QSignalBlocker>
 
 ToggleSwitch::ToggleSwitch(const QString &text, QWidget *parent)
     : QAbstractButton(parent), m_handlePosition(1.0), m_textColor(Qt::white), m_anim(nullptr)
@@ -12,7 +13,7 @@ ToggleSwitch::ToggleSwitch(const QString &text, QWidget *parent)
 
     setText(text);
     setCheckable(true);
-    setChecked(true);
+    setCheckedImmediate(true);
     setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 }
@@ -25,6 +26,26 @@ void ToggleSwitch::setHandlePosition(qreal pos) {
 void ToggleSwitch::setTextColor(const QColor &color) {
     m_textColor = color;
     update();
+}
+
+void ToggleSwitch::setCheckedImmediate(bool checked) {
+    if (m_anim) {
+        m_anim->stop();
+    }
+    {
+        QSignalBlocker blocker(this);
+        QAbstractButton::setChecked(checked);
+    }
+    if (m_anim) {
+        // QAbstractButton::setChecked() invokes checkStateSet() when the state changes;
+        // stop any started animation and snap handlePosition directly to the final endpoint.
+        m_anim->stop();
+    }
+    setHandlePosition(checked ? 1.0 : 0.0);
+}
+
+bool ToggleSwitch::isAnimating() const {
+    return m_anim && m_anim->state() == QAbstractAnimation::Running;
 }
 
 QSize ToggleSwitch::sizeHint() const {

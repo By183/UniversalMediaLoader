@@ -253,9 +253,12 @@ void SidebarWidget::updateEngineButtonState() {
 
 void SidebarWidget::setThemeChecked(bool isDark) {
     if (m_themeSwitch) {
-        QSignalBlocker blocker(m_themeSwitch);
-        m_themeSwitch->setChecked(isDark);
+        m_themeSwitch->setCheckedImmediate(isDark);
     }
+}
+
+bool SidebarWidget::isThemeChecked() const {
+    return m_themeSwitch ? m_themeSwitch->isChecked() : true;
 }
 
 QFrame* SidebarWidget::createSeparator() {

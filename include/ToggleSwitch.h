@@ -19,6 +19,9 @@ public:
     QColor textColor() const { return m_textColor; }
     void setTextColor(const QColor &color);
 
+    void setCheckedImmediate(bool checked);
+    bool isAnimating() const;
+
     QSize sizeHint() const override;
 
 protected:

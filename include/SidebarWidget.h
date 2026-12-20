@@ -18,6 +18,7 @@ public:
     void setUpdatingEngineState(bool updating);
     void setDownloadActiveState(bool active);
     void setThemeChecked(bool isDark);
+    bool isThemeChecked() const;
     QPushButton* updateEngineButton() const { return m_btnUpdateEngine; }
 
 signals:

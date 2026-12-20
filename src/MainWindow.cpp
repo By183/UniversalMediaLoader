@@ -13,6 +13,8 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
@@ -68,7 +70,8 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     loadConfig();
-    setTheme(m_isDark);
+    m_sidebar->setThemeChecked(m_isDark);
+    applyThemeStylesheet(m_isDark);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
@@ -90,39 +93,55 @@ void MainWindow::loadConfig() {
     QString path = getConfigPath();
     QFile file(path);
     if (file.open(QFile::ReadOnly)) {
-        QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+        QJsonParseError parseErr;
+        QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseErr);
         file.close();
-        if (doc.isObject()) {
+        if (parseErr.error == QJsonParseError::NoError && doc.isObject()) {
             QJsonObject obj = doc.object();
-            if (obj.contains("output_dir")) {
+            if (obj.value("output_dir").isString()) {
                 QString dir = obj.value("output_dir").toString();
                 if (!dir.isEmpty()) {
                     m_sidebar->setSavePath(dir);
                 }
             }
-            if (obj.contains("is_dark")) {
-                m_isDark = obj.value("is_dark").toBool();
+            if (obj.value("is_dark").isBool()) {
+                m_isDark = obj.value("is_dark").toBool(true);
             }
         }
     }
 }
 
 void MainWindow::saveConfig() {
+    const QString finalPath = getConfigPath();
+    if (finalPath.isEmpty()) {
+        return;
+    }
+
+    const QFileInfo fi(finalPath);
+    QDir parentDir = fi.dir();
+    if (!parentDir.exists() && !parentDir.mkpath(QStringLiteral("."))) {
+        return;
+    }
+
     QJsonObject obj;
-    obj["output_dir"] = m_sidebar->savePath();
-    obj["is_dark"] = m_isDark;
+    obj[QStringLiteral("output_dir")] = m_sidebar ? m_sidebar->savePath() : QString();
+    obj[QStringLiteral("is_dark")] = m_isDark;
+    const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
 
-    QString finalPath = getConfigPath();
-    QString tempPath = finalPath + ".tmp";
+    QSaveFile saveFile(finalPath);
+    if (!saveFile.open(QIODevice::WriteOnly)) {
+        saveFile.cancelWriting();
+        return;
+    }
 
-    QFile tempFile(tempPath);
-    if (tempFile.open(QFile::WriteOnly)) {
-        tempFile.write(QJsonDocument(obj).toJson());
-        tempFile.close();
-        if (QFile::exists(finalPath)) {
-            QFile::remove(finalPath);
-        }
-        QFile::rename(tempPath, finalPath);
+    const qint64 written = saveFile.write(payload);
+    if (written != payload.size()) {
+        saveFile.cancelWriting();
+        return;
+    }
+
+    if (!saveFile.commit()) {
+        return;
     }
 }
 
@@ -313,10 +332,7 @@ void MainWindow::onProcessFinished(bool success, int exitCode) {
     }
 }
 
-void MainWindow::setTheme(bool isDark) {
-    m_isDark = isDark;
-    saveConfig();
-
+void MainWindow::applyThemeStylesheet(bool isDark) {
     QString qssFile = isDark ? ":/styles/dark.qss" : ":/styles/light.qss";
     QFile file(qssFile);
     if (file.open(QFile::ReadOnly | QFile::Text)) {
@@ -324,4 +340,13 @@ void MainWindow::setTheme(bool isDark) {
         qApp->setStyleSheet(stream.readAll());
         file.close();
     }
+}
+
+void MainWindow::setTheme(bool isDark) {
+    m_isDark = isDark;
+    if (m_sidebar && m_sidebar->isThemeChecked() != isDark) {
+        m_sidebar->setThemeChecked(isDark);
+    }
+    applyThemeStylesheet(isDark);
+    saveConfig();
 }

@@ -35,6 +35,7 @@ private:
     QString getConfigPath() const;
     void loadConfig();
     void saveConfig();
+    void applyThemeStylesheet(bool isDark);
 
     bool m_isDark;
     bool m_isDownloadActive;

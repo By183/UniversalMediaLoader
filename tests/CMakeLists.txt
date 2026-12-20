@@ -88,6 +88,25 @@ set_tests_properties(UiButtonGuards PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestThemeConfigSafety
+    test_theme_config_safety.cpp
+    ../src/MainWindow.cpp
+    ../src/SidebarWidget.cpp
+    ../src/ToggleSwitch.cpp
+    ../src/MainPanel.cpp
+    ../include/MainWindow.h
+    ../include/SidebarWidget.h
+    ../include/ToggleSwitch.h
+    ../include/MainPanel.h
+    ../resources/resources.qrc
+)
+target_link_libraries(TestThemeConfigSafety PRIVATE UmlCore Qt6::Widgets Qt6::Network)
+add_test(NAME ThemeConfigSafety COMMAND TestThemeConfigSafety)
+set_tests_properties(ThemeConfigSafety PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 option(BUILD_NETWORK_TESTS "Build tools/tests that need the network or real URLs" OFF)
 if(BUILD_NETWORK_TESTS)
     add_executable(ManualRealCleanupRun manual_real_cleanup_run.cpp)
@@ -104,6 +123,7 @@ if(MSVC)
     target_compile_options(FakeEngineBinary PRIVATE /utf-8)
     target_compile_options(TestEngineUpdaterSafety PRIVATE /utf-8)
     target_compile_options(TestUiButtonGuards PRIVATE /utf-8)
+    target_compile_options(TestThemeConfigSafety PRIVATE /utf-8)
     if(BUILD_NETWORK_TESTS)
         target_compile_options(ManualRealCleanupRun PRIVATE /utf-8)
     endif()
