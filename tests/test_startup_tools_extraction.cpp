@@ -1,0 +1,184 @@
+// Deterministic unit tests for EmbeddedToolsManager startup extraction & warning paths (C2).
+// Links fake_embedded_tools.rc (tiny 16-byte RCDATA 101/102) so the real Win32 FindResourceW /
+// LoadResource / LockResource extraction path is exercised even in UML_EMBED_FFMPEG=OFF builds.
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <iostream>
+#include "EmbeddedToolsManager.h"
+#include "test_helpers.h"
+
+namespace {
+
+struct ScopedToolsEnv {
+    QByteArray oldToolsDir;
+    bool hadToolsDir = false;
+    QByteArray oldPath;
+    QByteArray oldPathExt;
+    bool hadPathExt = false;
+
+    ScopedToolsEnv(const QString &toolsDir, const QString &pathOverride) {
+        hadToolsDir = qEnvironmentVariableIsSet("UML_TOOLS_DIR");
+        oldToolsDir = qgetenv("UML_TOOLS_DIR");
+        oldPath = qgetenv("PATH");
+        hadPathExt = qEnvironmentVariableIsSet("PATHEXT");
+        oldPathExt = qgetenv("PATHEXT");
+
+        qputenv("UML_TOOLS_DIR", QFile::encodeName(toolsDir));
+        qputenv("PATH", QFile::encodeName(pathOverride));
+        qputenv("PATHEXT", QByteArray(".COM;.EXE;.BAT;.CMD"));
+    }
+
+    ~ScopedToolsEnv() {
+        if (hadToolsDir) {
+            qputenv("UML_TOOLS_DIR", oldToolsDir);
+        } else {
+            qunsetenv("UML_TOOLS_DIR");
+        }
+        qputenv("PATH", oldPath);
+        if (hadPathExt) {
+            qputenv("PATHEXT", oldPathExt);
+        } else {
+            qunsetenv("PATHEXT");
+        }
+    }
+};
+
+void createDummyFile(const QString &path, const QByteArray &bytes) {
+    QFile f(path);
+    TEST_ASSERT(f.open(QIODevice::WriteOnly | QIODevice::Truncate),
+                "cannot write file: " + path.toStdString());
+    TEST_ASSERT(f.write(bytes) == bytes.size(), "short write: " + path.toStdString());
+    f.close();
+}
+
+void testWritableExtractionProducesNoWarning() {
+    QTemporaryDir tempDir;
+    QTemporaryDir emptyPathDir;
+    TEST_ASSERT(tempDir.isValid() && emptyPathDir.isValid(), "temp dirs");
+
+    const QString targetDir = QDir(tempDir.path()).filePath(QStringLiteral("extracted_bin"));
+    ScopedToolsEnv env(targetDir, QDir::toNativeSeparators(emptyPathDir.path()));
+
+    TEST_ASSERT(EmbeddedToolsManager::hasEmbeddedResources(),
+                "test binary must have RCDATA 101 & 102 linked");
+
+    const StartupToolsCheckResult r1 = EmbeddedToolsManager::ensureToolsAvailable(true);
+    TEST_ASSERT(r1.ok, "writable extraction must succeed: " + r1.errorDetail.toStdString());
+    TEST_ASSERT(r1.hadEmbeddedResources && !r1.extractionFailed && r1.toolsFound,
+                "unexpected result flags on writable extraction");
+    TEST_ASSERT(r1.warningMessage.isEmpty(), "writable extraction must not produce a warning");
+
+    const QFileInfo ff(QDir(targetDir).filePath(QStringLiteral("ffmpeg.exe")));
+    const QFileInfo fp(QDir(targetDir).filePath(QStringLiteral("ffprobe.exe")));
+    TEST_ASSERT(ff.exists() && ff.size() == 16, "extracted ffmpeg.exe missing or wrong size");
+    TEST_ASSERT(fp.exists() && fp.size() == 16, "extracted ffprobe.exe missing or wrong size");
+
+    // Re-running when files already exist with matching size must stay clean and silent
+    const StartupToolsCheckResult r2 = EmbeddedToolsManager::ensureToolsAvailable(true);
+    TEST_ASSERT(r2.ok && r2.warningMessage.isEmpty(), "second startup extraction check must be silent");
+}
+
+void testBlockedPathTriggersActionableWarning() {
+    // 2a. Target parent path is a regular file -> mkpath fails
+    {
+        QTemporaryDir tempDir;
+        QTemporaryDir emptyPathDir;
+        TEST_ASSERT(tempDir.isValid() && emptyPathDir.isValid(), "temp dirs 2a");
+
+        const QString blocker = QDir(tempDir.path()).filePath(QStringLiteral("not_a_dir"));
+        createDummyFile(blocker, "blocker");
+        const QString impossibleToolsDir = blocker + QStringLiteral("/bin");
+
+        ScopedToolsEnv env(impossibleToolsDir, QDir::toNativeSeparators(emptyPathDir.path()));
+
+        const StartupToolsCheckResult r = EmbeddedToolsManager::ensureToolsAvailable(true);
+        TEST_ASSERT(!r.ok && r.hadEmbeddedResources && r.extractionFailed,
+                    "blocked mkpath must report extraction failure");
+        TEST_ASSERT(!r.warningTitle.isEmpty(), "warningTitle must be set");
+        TEST_ASSERT(r.warningMessage.contains(QDir::toNativeSeparators(impossibleToolsDir)),
+                    "warningMessage must name target folder");
+        TEST_ASSERT(r.warningMessage.contains(QStringLiteral("права доступа")) &&
+                    r.warningMessage.contains(QStringLiteral("антивирус")),
+                    "warningMessage must mention permissions and antivirus");
+    }
+
+    // 2b. Target directory exists, but ffmpeg.exe path is occupied by a subdirectory -> open() fails
+    {
+        QTemporaryDir tempDir;
+        QTemporaryDir emptyPathDir;
+        TEST_ASSERT(tempDir.isValid() && emptyPathDir.isValid(), "temp dirs 2b");
+
+        const QString targetDir = QDir(tempDir.path()).filePath(QStringLiteral("bin"));
+        TEST_ASSERT(QDir().mkpath(QDir(targetDir).filePath(QStringLiteral("ffmpeg.exe"))),
+                    "failed to create directory obstructing ffmpeg.exe");
+
+        ScopedToolsEnv env(targetDir, QDir::toNativeSeparators(emptyPathDir.path()));
+
+        const StartupToolsCheckResult r = EmbeddedToolsManager::ensureToolsAvailable(true);
+        TEST_ASSERT(!r.ok && r.hadEmbeddedResources && r.extractionFailed,
+                    "obstructed ffmpeg.exe must report extraction failure");
+        TEST_ASSERT(r.warningMessage.contains(QDir::toNativeSeparators(targetDir)),
+                    "warningMessage must name target folder on write failure");
+        TEST_ASSERT(r.warningMessage.contains(QStringLiteral("ffmpeg.exe")),
+                    "warningMessage must state which file failed");
+        TEST_ASSERT(r.warningMessage.contains(QStringLiteral("права доступа")) &&
+                    r.warningMessage.contains(QStringLiteral("антивирус")),
+                    "warningMessage must mention permissions and antivirus");
+    }
+}
+
+void testNoEmbedBuildBehavior() {
+    // 3a. No-embed build (allowEmbedded=false) with ffmpeg.exe & ffprobe.exe on PATH -> NO warning
+    {
+        QTemporaryDir toolsDir;
+        QTemporaryDir pathDir;
+        TEST_ASSERT(toolsDir.isValid() && pathDir.isValid(), "temp dirs 3a");
+        createDummyFile(QDir(pathDir.path()).filePath(QStringLiteral("ffmpeg.exe")), "MZ");
+        createDummyFile(QDir(pathDir.path()).filePath(QStringLiteral("ffprobe.exe")), "MZ");
+
+        ScopedToolsEnv env(toolsDir.path(), QDir::toNativeSeparators(pathDir.path()));
+
+        const StartupToolsCheckResult r = EmbeddedToolsManager::ensureToolsAvailable(false);
+        TEST_ASSERT(r.ok && !r.hadEmbeddedResources && !r.extractionFailed && r.toolsFound,
+                    "no-embed build with tools on PATH must succeed silently");
+        TEST_ASSERT(r.warningMessage.isEmpty(),
+                    "no-embed build must NOT warn when ffmpeg/ffprobe are on PATH");
+    }
+
+    // 3b. No-embed build (allowEmbedded=false) with NO ffmpeg/ffprobe anywhere -> clear Russian warning
+    {
+        QTemporaryDir toolsDir;
+        QTemporaryDir emptyPathDir;
+        TEST_ASSERT(toolsDir.isValid() && emptyPathDir.isValid(), "temp dirs 3b");
+
+        ScopedToolsEnv env(toolsDir.path(), QDir::toNativeSeparators(emptyPathDir.path()));
+
+        const StartupToolsCheckResult r = EmbeddedToolsManager::ensureToolsAvailable(false);
+        TEST_ASSERT(!r.ok && !r.hadEmbeddedResources && !r.extractionFailed && !r.toolsFound,
+                    "no-embed build without any ffmpeg/ffprobe must report missing tools");
+        TEST_ASSERT(!r.warningTitle.isEmpty() && !r.warningMessage.isEmpty(),
+                    "missing tools in no-embed build must produce a clear Russian warning");
+        TEST_ASSERT(r.warningMessage.contains(QDir::toNativeSeparators(toolsDir.path())),
+                    "missing tools warning must name the expected folder");
+    }
+}
+
+} // namespace
+
+int main(int argc, char *argv[]) {
+    QCoreApplication app(argc, argv);
+    try {
+        testWritableExtractionProducesNoWarning();
+        testBlockedPathTriggersActionableWarning();
+        testNoEmbedBuildBehavior();
+        std::cout << "STARTUP TOOLS EXTRACTION TEST PASSED" << std::endl;
+        return 0;
+    } catch (const TestFailure &failure) {
+        std::cerr << "FAIL: " << failure.what() << std::endl;
+        return 1;
+    }
+}

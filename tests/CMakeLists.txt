@@ -108,6 +108,16 @@ set_tests_properties(ThemeConfigSafety PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestStartupToolsExtraction
+    test_startup_tools_extraction.cpp
+    fake_embedded_tools.rc
+)
+target_link_libraries(TestStartupToolsExtraction PRIVATE UmlCore)
+add_test(NAME StartupToolsExtraction COMMAND TestStartupToolsExtraction)
+set_tests_properties(StartupToolsExtraction PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 option(BUILD_NETWORK_TESTS "Build tools/tests that need the network or real URLs" OFF)
 if(BUILD_NETWORK_TESTS)
     add_executable(ManualRealCleanupRun manual_real_cleanup_run.cpp)
@@ -166,6 +176,7 @@ if(MSVC)
     target_compile_options(TestEngineUpdaterSafety PRIVATE /utf-8)
     target_compile_options(TestUiButtonGuards PRIVATE /utf-8)
     target_compile_options(TestThemeConfigSafety PRIVATE /utf-8)
+    target_compile_options(TestStartupToolsExtraction PRIVATE /utf-8)
     if(BUILD_NETWORK_TESTS)
         target_compile_options(ManualRealCleanupRun PRIVATE /utf-8)
         target_compile_options(TestPlaylistCancelSpec PRIVATE /utf-8)

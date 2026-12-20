@@ -3,13 +3,28 @@
 
 #include <QString>
 
+struct StartupToolsCheckResult {
+    bool ok = true;
+    bool hadEmbeddedResources = false;
+    bool extractionFailed = false;
+    bool toolsFound = false;
+    QString targetDir;
+    QString errorDetail;
+    QString warningTitle;
+    QString warningMessage;
+};
+
 class EmbeddedToolsManager {
 public:
     static QString getToolsDir();
+    static bool hasEmbeddedResources();
     static bool ensureToolsExtracted();
+    static StartupToolsCheckResult ensureToolsAvailable(bool allowEmbedded = true);
 
 private:
-    static bool extractResourceIfMissing(int resourceId, const QString &targetFilePath);
+    static QString resolveToolsDirPath();
+    static bool extractResourceIfMissing(int resourceId, const QString &targetFilePath, QString *errorDetail);
+    static bool areToolsAvailableOnSystem(const QString &toolsDir);
 };
 
 #endif // EMBEDDEDTOOLSMANAGER_H
