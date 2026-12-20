@@ -1,0 +1,23 @@
+FFmpeg and FFprobe — Third-Party License Notice
+================================================
+
+Components: ffmpeg.exe and ffprobe.exe
+Version:    7.1-essentials_build-www.gyan.dev
+License:    GNU General Public License version 3 (GPL-3.0-or-later)
+
+FFmpeg and FFprobe included in this distribution are licensed under the GNU General Public License version 3 (GPLv3) and are unmodified binaries built and published by gyan.dev.
+
+Build page:
+  https://www.gyan.dev/ffmpeg/builds/
+
+Release archive (7.1):
+  https://github.com/GyanD/codexffmpeg/releases/tag/7.1
+
+Corresponding FFmpeg 7.1 source code:
+  https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+  https://github.com/FFmpeg/FFmpeg/commit/b08d7969c5
+  https://github.com/FFmpeg/FFmpeg/tree/n7.1
+
+Full license text:
+  See LICENSE-FFmpeg-GPLv3.txt in this directory, or:
+  https://www.gnu.org/licenses/gpl-3.0.html
