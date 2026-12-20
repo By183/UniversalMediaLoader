@@ -86,6 +86,9 @@ QStringList CommandBuilder::buildCommand(
     args << "--newline";
     args << "--progress";
     args << "--no-cache-dir";
+    // Force UTF-8 stdout: the frozen yt-dlp.exe ignores PYTHONIOENCODING and would print paths in the
+    // ANSI code page, dropping characters (e.g. "ROSÉ" -> "ROSE"); cleanup relies on exact reported paths.
+    args << "--encoding" << "utf-8";
     args << "--user-agent" << "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
     args << "--add-header" << "Accept-Language: en-US,en;q=0.9";
     args << "--add-header" << "Sec-Fetch-Mode: navigate";

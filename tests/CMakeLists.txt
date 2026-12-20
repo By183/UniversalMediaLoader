@@ -37,10 +37,18 @@ set_tests_properties(ProgressPassthrough PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestCommandBuilderArgs test_command_builder_args.cpp)
+target_link_libraries(TestCommandBuilderArgs PRIVATE UmlCore)
+add_test(NAME CommandBuilderArgs COMMAND TestCommandBuilderArgs)
+set_tests_properties(CommandBuilderArgs PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 if(MSVC)
     target_compile_options(FakeYtDlp PRIVATE /utf-8)
     target_compile_options(TestCleanupSafety PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
+    target_compile_options(TestCommandBuilderArgs PRIVATE /utf-8)
 endif()
 
 set(TEST_COMMON_SOURCES
