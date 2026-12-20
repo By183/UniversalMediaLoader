@@ -203,13 +203,17 @@ QStringList CommandBuilder::buildCommand(
         if (mode == DownloadMode::Audio) {
             args << "-x" << "--audio-format" << "mp3" << "--audio-quality" << "0";
         } else {
-            if (quality == "1080p") {
+            const QString normalizedQuality = quality.trimmed();
+            if (normalizedQuality.compare(QStringLiteral("max"), Qt::CaseInsensitive) == 0 ||
+                normalizedQuality.compare(QString::fromUtf8("Макс"), Qt::CaseInsensitive) == 0) {
+                args << "-f" << "bestvideo+bestaudio/best";
+            } else if (normalizedQuality == "1080p") {
                 args << "-f" << "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best";
-            } else if (quality == "720p") {
+            } else if (normalizedQuality == "720p") {
                 args << "-f" << "bestvideo[height<=720]+bestaudio/best[height<=720]/best";
-            } else if (quality == "480p") {
+            } else if (normalizedQuality == "480p") {
                 args << "-f" << "bestvideo[height<=480]+bestaudio/best[height<=480]/best";
-            } else if (quality == "360p") {
+            } else if (normalizedQuality == "360p") {
                 args << "-f" << "bestvideo[height<=360]+bestaudio/best[height<=360]/best";
             } else {
                 args << "-f" << "bestvideo+bestaudio/best";
@@ -236,7 +240,7 @@ QStringList CommandBuilder::buildCommand(
         } else if (mode == DownloadMode::Audio) {
             outputTemplate = QDir(outputDir).filePath("%(title)s" + cropSuffix + ".%(ext)s");
         } else {
-            outputTemplate = QDir(outputDir).filePath("%(title)s [%(height)sp]" + cropSuffix + ".%(ext)s");
+            outputTemplate = QDir(outputDir).filePath("%(title)s%(height& [{}p]|)s" + cropSuffix + ".%(ext)s");
         }
     }
 

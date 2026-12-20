@@ -6,6 +6,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <iostream>
@@ -344,6 +345,9 @@ void testQualitySelectionArgs(const QString &outDir) {
         const char *expectedFormat;
     };
     const QualityCase cases[] = {
+        {"max",   "bestvideo+bestaudio/best"},
+        {"MAX",   "bestvideo+bestaudio/best"},
+        {"Макс",  "bestvideo+bestaudio/best"},
         {"1080p", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"},
         {"720p",  "bestvideo[height<=720]+bestaudio/best[height<=720]/best"},
         {"480p",  "bestvideo[height<=480]+bestaudio/best[height<=480]/best"},
@@ -354,7 +358,7 @@ void testQualitySelectionArgs(const QString &outDir) {
     for (const auto &tc : cases) {
         const QStringList args = CommandBuilder::buildCommand(
             QStringLiteral("https://example.com/watch?v=sample"),
-            QString::fromLatin1(tc.option),
+            QString::fromUtf8(tc.option),
             DownloadMode::Video,
             outDir);
 
@@ -406,9 +410,14 @@ void testCropOutputFilenameArgs(const QString &outDir) {
         return (sep >= 0) ? fullTemplate.mid(sep + 1) : fullTemplate;
     };
     auto assertWindowsSafeFilename = [](const QString &fileNamePart) {
+        // Strip yt-dlp template fields such as %(title)s or %(height& [{}p]|)s before checking
+        // literal characters for Windows-invalid path characters.
+        static const QRegularExpression ytDlpFieldRe(QStringLiteral(R"(%\([^)]*\)s)"));
+        QString literalPart = fileNamePart;
+        literalPart.remove(ytDlpFieldRe);
         const QString invalid = QStringLiteral(":*?\"<>|\\/");
         for (QChar ch : invalid) {
-            TEST_ASSERT(!fileNamePart.contains(ch),
+            TEST_ASSERT(!literalPart.contains(ch),
                         "output filename template contains invalid Windows char '" +
                         std::string(1, ch.toLatin1()) + "': " + fileNamePart.toStdString());
         }
@@ -557,6 +566,87 @@ void testCropPreservesVideoStreamArgs(const QString &outDir) {
     }
 }
 
+void testMaxQualityAndConditionalHeightTemplate(const QString &outDir) {
+    auto extractFileNamePart = [](const QStringList &args) -> QString {
+        const int idx = args.indexOf(QStringLiteral("-o"));
+        TEST_ASSERT(idx >= 0 && idx + 1 < args.size(), "-o argument missing");
+        const QString fullTemplate = args[idx + 1];
+        const int sep = qMax(fullTemplate.lastIndexOf('\\'), fullTemplate.lastIndexOf('/'));
+        return (sep >= 0) ? fullTemplate.mid(sep + 1) : fullTemplate;
+    };
+
+    const QString url = QStringLiteral("https://example.com/watch?v=sample");
+
+    // 1. Max quality tokens (internal "max", uppercase "MAX", UI alias "Макс") must select
+    //    uncapped bestvideo+bestaudio/best with -S res,fps,proto,br and --merge-output-format mp4.
+    const QStringList maxTokens = {
+        QStringLiteral("max"),
+        QStringLiteral("MAX"),
+        QString::fromUtf8("Макс")
+    };
+    for (const QString &token : maxTokens) {
+        for (bool cropped : {false, true}) {
+            const QStringList args = CommandBuilder::buildCommand(
+                url, token, DownloadMode::Video, outDir, QString(),
+                cropped ? QStringLiteral("00:00:10") : QString(),
+                cropped ? QStringLiteral("00:00:20") : QString());
+
+            const int fIdx = args.indexOf(QStringLiteral("-f"));
+            TEST_ASSERT(fIdx >= 0 && fIdx + 1 < args.size(), "-f missing for max quality");
+            TEST_ASSERT(args[fIdx + 1] == QStringLiteral("bestvideo+bestaudio/best"),
+                        "max quality must use uncapped bestvideo+bestaudio/best: got " +
+                        args[fIdx + 1].toStdString());
+            TEST_ASSERT(!args[fIdx + 1].contains(QStringLiteral("height<=")),
+                        "max quality must not apply a height cap: got " +
+                        args[fIdx + 1].toStdString());
+
+            const int sIdx = args.indexOf(QStringLiteral("-S"));
+            TEST_ASSERT(sIdx >= 0 && sIdx + 1 < args.size() &&
+                        args[sIdx + 1] == QStringLiteral("res,fps,proto,br"),
+                        "max quality must use -S res,fps,proto,br");
+
+            const int mIdx = args.indexOf(QStringLiteral("--merge-output-format"));
+            TEST_ASSERT(mIdx >= 0 && mIdx + 1 < args.size() &&
+                        args[mIdx + 1] == QStringLiteral("mp4"),
+                        "max quality must merge to mp4");
+        }
+    }
+
+    // 2. Video output template must use conditional %(height& [{}p]|)s instead of raw [%(height)sp]
+    //    so missing height metadata never produces "[NAp]" in filenames.
+    for (const QString &q : {QStringLiteral("max"), QStringLiteral("1080p"), QStringLiteral("360p")}) {
+        const QString fullName = extractFileNamePart(
+            CommandBuilder::buildCommand(url, q, DownloadMode::Video, outDir));
+        TEST_ASSERT(!fullName.contains(QStringLiteral("[%(height)sp]")),
+                    "raw [%(height)sp] must not be used in video filename template: got " +
+                    fullName.toStdString());
+        TEST_ASSERT(fullName == QStringLiteral("%(title)s%(height& [{}p]|)s.%(ext)s"),
+                    "unexpected full video filename template for " + q.toStdString() +
+                    ": got " + fullName.toStdString());
+
+        const QString cropName = extractFileNamePart(
+            CommandBuilder::buildCommand(url, q, DownloadMode::Video, outDir,
+                                         QString(), QStringLiteral("00:00:10"), QStringLiteral("00:00:20")));
+        TEST_ASSERT(!cropName.contains(QStringLiteral("[%(height)sp]")),
+                    "raw [%(height)sp] must not be used in cropped video filename template: got " +
+                    cropName.toStdString());
+        TEST_ASSERT(cropName == QStringLiteral("%(title)s%(height& [{}p]|)s [00-00-10_00-00-20].%(ext)s"),
+                    "unexpected cropped video filename template for " + q.toStdString() +
+                    ": got " + cropName.toStdString());
+    }
+
+    // 3. Audio, Thumbnail, and custom filename templates remain unchanged.
+    TEST_ASSERT(extractFileNamePart(CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Audio, outDir)) ==
+                QStringLiteral("%(title)s.%(ext)s"),
+                "audio filename template changed unexpectedly");
+    TEST_ASSERT(extractFileNamePart(CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Thumbnail, outDir)) ==
+                QStringLiteral("%(title)s_preview.%(ext)s"),
+                "thumbnail filename template changed unexpectedly");
+    TEST_ASSERT(extractFileNamePart(CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Video, outDir, QStringLiteral("my_clip"))) ==
+                QStringLiteral("my_clip.%(ext)s"),
+                "custom filename template changed unexpectedly");
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -573,6 +663,7 @@ int main(int argc, char *argv[]) {
         testQualitySelectionArgs(tempDir.path());
         testCropOutputFilenameArgs(tempDir.path());
         testCropPreservesVideoStreamArgs(tempDir.path());
+        testMaxQualityAndConditionalHeightTemplate(tempDir.path());
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));
