@@ -474,6 +474,89 @@ void testCropOutputFilenameArgs(const QString &outDir) {
                 "custom filename must be preserved verbatim when cropping: got " + nameCustomCrop.toStdString());
 }
 
+void testCropPreservesVideoStreamArgs(const QString &outDir) {
+    const QString ytUrl = QStringLiteral("https://example.com/watch?v=sample");
+    const QString twitchUrl = QStringLiteral("https://www.twitch.tv/videos/123456");
+
+    // 1. All video qualities (cropped and full) must rank proto before br in -S
+    //    so direct HTTPS/DASH streams are preferred over fragmented-MP4 HLS manifests
+    //    (which lose their video stream under FFmpeg --download-sections).
+    const QStringList qualities = {
+        QStringLiteral("1080p"),
+        QStringLiteral("720p"),
+        QStringLiteral("480p"),
+        QStringLiteral("360p"),
+        QStringLiteral("best")
+    };
+    for (const QString &q : qualities) {
+        for (bool cropped : {false, true}) {
+            const QStringList args = CommandBuilder::buildCommand(
+                ytUrl, q, DownloadMode::Video, outDir, QString(),
+                cropped ? QStringLiteral("00:05:00") : QString(),
+                cropped ? QStringLiteral("00:05:10") : QString());
+
+            const int sIdx = args.indexOf(QStringLiteral("-S"));
+            TEST_ASSERT(sIdx >= 0 && sIdx + 1 < args.size(),
+                        "-S missing for video quality " + q.toStdString());
+            const QStringList tokens = args[sIdx + 1].split(',', Qt::SkipEmptyParts);
+            const int resIdx = tokens.indexOf(QStringLiteral("res"));
+            const int fpsIdx = tokens.indexOf(QStringLiteral("fps"));
+            const int protoIdx = tokens.indexOf(QStringLiteral("proto"));
+            const int brIdx = tokens.indexOf(QStringLiteral("br"));
+
+            TEST_ASSERT(resIdx >= 0 && fpsIdx >= 0 && protoIdx >= 0 && brIdx >= 0,
+                        "-S must contain res,fps,proto,br for quality " + q.toStdString() +
+                        ": got " + args[sIdx + 1].toStdString());
+            TEST_ASSERT(resIdx < fpsIdx && fpsIdx < protoIdx && protoIdx < brIdx,
+                        "-S must order res < fps < proto < br for quality " + q.toStdString() +
+                        ": got " + args[sIdx + 1].toStdString());
+
+            // Non-cropped and cropped video must both keep mp4 merge and thumbnail embedding.
+            TEST_ASSERT(args.contains(QStringLiteral("--merge-output-format")),
+                        "--merge-output-format missing");
+            TEST_ASSERT(args.contains(QStringLiteral("--embed-thumbnail")),
+                        "--embed-thumbnail missing for video");
+            TEST_ASSERT(args.contains(QStringLiteral("--convert-thumbnails")),
+                        "--convert-thumbnails missing for video");
+
+            if (cropped) {
+                TEST_ASSERT(args.contains(QStringLiteral("--download-sections")),
+                            "--download-sections missing when cropped");
+                TEST_ASSERT(args.contains(QStringLiteral("--force-keyframes-at-cuts")),
+                            "--force-keyframes-at-cuts missing when cropped");
+            } else {
+                TEST_ASSERT(!args.contains(QStringLiteral("--download-sections")),
+                            "--download-sections must not be passed for non-cropped video");
+            }
+        }
+    }
+
+    // 2. Twitch video crop also uses the same safe -S ordering and does not exclude HLS fallback.
+    const QStringList twitchCrop = CommandBuilder::buildCommand(
+        twitchUrl, QStringLiteral("1080p"), DownloadMode::Video, outDir, QString(),
+        QStringLiteral("00:00:05"), QStringLiteral("00:00:15"));
+    const int tsIdx = twitchCrop.indexOf(QStringLiteral("-S"));
+    TEST_ASSERT(tsIdx >= 0 && tsIdx + 1 < twitchCrop.size() &&
+                twitchCrop[tsIdx + 1] == QStringLiteral("res,fps,proto,br"),
+                "Twitch video crop must use -S res,fps,proto,br");
+
+    // 3. MP3 cover art flags remain intact for non-TikTok audio (full and cropped).
+    for (bool cropped : {false, true}) {
+        const QStringList audioArgs = CommandBuilder::buildCommand(
+            ytUrl, QStringLiteral("1080p"), DownloadMode::Audio, outDir, QString(),
+            cropped ? QStringLiteral("00:00:10") : QString(),
+            cropped ? QStringLiteral("00:00:20") : QString());
+        TEST_ASSERT(audioArgs.contains(QStringLiteral("-x")), "-x missing for audio");
+        TEST_ASSERT(audioArgs.contains(QStringLiteral("mp3")), "mp3 missing for audio");
+        TEST_ASSERT(audioArgs.contains(QStringLiteral("--embed-thumbnail")),
+                    "--embed-thumbnail missing for MP3 cover art");
+        TEST_ASSERT(audioArgs.contains(QStringLiteral("--convert-thumbnails")),
+                    "--convert-thumbnails missing for MP3 cover art");
+        TEST_ASSERT(!audioArgs.contains(QStringLiteral("-S")),
+                    "-S must not be passed for Audio mode");
+    }
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -489,6 +572,7 @@ int main(int argc, char *argv[]) {
         testJsRuntimeDetectionArgs(tempDir.path());
         testQualitySelectionArgs(tempDir.path());
         testCropOutputFilenameArgs(tempDir.path());
+        testCropPreservesVideoStreamArgs(tempDir.path());
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));
