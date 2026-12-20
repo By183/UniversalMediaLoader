@@ -744,6 +744,41 @@ void testTitleLengthCapForMaxPath(const QString &outDir) {
                 "custom filename template must stay unchanged");
 }
 
+void testPostprocessorArgsScopedToMerger(const QString &outDir) {
+    const QString url = QStringLiteral("https://example.com/watch?v=cropcheck");
+
+    // 1. Cropped Video scopes --postprocessor-args to Merger+ffmpeg so flags do not leak
+    //    into ThumbnailsConvertor or EmbedThumbnail.
+    const QStringList croppedVideoArgs = CommandBuilder::buildCommand(
+        url, QStringLiteral("1080p"), DownloadMode::Video, outDir, QString(),
+        QStringLiteral("00:00:10"), QStringLiteral("00:00:20"));
+    const int ppaIdx = croppedVideoArgs.indexOf(QStringLiteral("--postprocessor-args"));
+    TEST_ASSERT(ppaIdx >= 0 && ppaIdx + 1 < croppedVideoArgs.size(),
+                "cropped video must include --postprocessor-args");
+    const QString ppaVal = croppedVideoArgs[ppaIdx + 1];
+    TEST_ASSERT(ppaVal == QStringLiteral("Merger+ffmpeg:-avoid_negative_ts make_zero -fflags +genpts -async 1 -fps_mode cfr"),
+                "cropped video --postprocessor-args must be scoped to Merger+ffmpeg: got " + ppaVal.toStdString());
+    TEST_ASSERT(!ppaVal.startsWith(QStringLiteral("ffmpeg:")),
+                "unscoped ffmpeg: postprocessor-args must not be used: got " + ppaVal.toStdString());
+
+    // 2. Non-cropped Video, cropped Audio, and Thumbnail must not pass video --postprocessor-args.
+    const QStringList fullVideoArgs = CommandBuilder::buildCommand(
+        url, QStringLiteral("1080p"), DownloadMode::Video, outDir);
+    TEST_ASSERT(!fullVideoArgs.contains(QStringLiteral("--postprocessor-args")),
+                "non-cropped video must not pass --postprocessor-args");
+
+    const QStringList croppedAudioArgs = CommandBuilder::buildCommand(
+        url, QStringLiteral("max"), DownloadMode::Audio, outDir, QString(),
+        QStringLiteral("00:00:10"), QStringLiteral("00:00:20"));
+    TEST_ASSERT(!croppedAudioArgs.contains(QStringLiteral("--postprocessor-args")),
+                "cropped audio must not pass video --postprocessor-args");
+
+    const QStringList thumbArgs = CommandBuilder::buildCommand(
+        url, QStringLiteral("max"), DownloadMode::Thumbnail, outDir);
+    TEST_ASSERT(!thumbArgs.contains(QStringLiteral("--postprocessor-args")),
+                "thumbnail mode must not pass --postprocessor-args");
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -763,6 +798,7 @@ int main(int argc, char *argv[]) {
         testMaxQualityAndConditionalHeightTemplate(tempDir.path());
         testHostBasedPlatformDetection(tempDir.path());
         testTitleLengthCapForMaxPath(tempDir.path());
+        testPostprocessorArgsScopedToMerger(tempDir.path());
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));

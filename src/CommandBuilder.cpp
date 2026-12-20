@@ -199,7 +199,12 @@ QStringList CommandBuilder::buildCommand(
             QString endSpec = formattedEnd.isEmpty() ? "inf" : formattedEnd;
             args << "--download-sections" << QString("*%1-%2").arg(startSpec, endSpec);
             args << "--force-keyframes-at-cuts";
-            args << "--postprocessor-args" << "ffmpeg:-avoid_negative_ts make_zero -fflags +genpts -async 1 -fps_mode cfr";
+            if (mode == DownloadMode::Video) {
+                // Scope FFmpeg post-processor flags to Merger so video/crop flags do not leak
+                // into ThumbnailsConvertor or EmbedThumbnail.
+                args << "--postprocessor-args"
+                     << "Merger+ffmpeg:-avoid_negative_ts make_zero -fflags +genpts -async 1 -fps_mode cfr";
+            }
 
             // Build a Windows-safe range suffix so cropped downloads do not collide with full downloads.
             QString safeStart = startSpec;
