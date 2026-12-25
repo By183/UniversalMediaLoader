@@ -1,11 +1,99 @@
 #include "CommandBuilder.h"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFileInfo>
 #include <QDir>
 #include <QStandardPaths>
 #include <QRegularExpression>
 #include <QUrl>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "EmbeddedToolsManager.h"
+
+namespace {
+
+bool isUrlHostInDomain(const QString &url, const QString &domain) {
+    const QUrl parsed = QUrl::fromUserInput(url.trimmed());
+    const QString host = parsed.host().toLower();
+    if (host.isEmpty()) {
+        return false;
+    }
+    const QString target = domain.toLower();
+    return host == target || host.endsWith(QLatin1Char('.') + target);
+}
+
+QString resolveApplicationDir() {
+    const QString overrideDir = qEnvironmentVariable("UML_APP_DIR").trimmed();
+    if (!overrideDir.isEmpty()) {
+        return overrideDir;
+    }
+    return QCoreApplication::applicationDirPath();
+}
+
+QString normalizeTargetUrl(const QString &url) {
+    QString targetUrl = url.trimmed();
+    if (isUrlHostInDomain(targetUrl, QStringLiteral("tiktok.com"))) {
+        const int qIdx = targetUrl.indexOf(QLatin1Char('?'));
+        if (qIdx != -1) {
+            targetUrl = targetUrl.left(qIdx);
+        }
+    }
+    return targetUrl;
+}
+
+QString normalizeQualityToken(const QString &quality) {
+    const QString trimmed = quality.trimmed();
+    if (trimmed == QStringLiteral("1080p") ||
+        trimmed == QStringLiteral("720p") ||
+        trimmed == QStringLiteral("480p") ||
+        trimmed == QStringLiteral("360p")) {
+        return trimmed;
+    }
+    return QStringLiteral("max");
+}
+
+int effectiveOutputDirLength(const QString &outputDir) {
+    if (outputDir.trimmed().isEmpty()) {
+        return 0;
+    }
+    QString nativeDir = QDir::toNativeSeparators(QDir::cleanPath(QDir::fromNativeSeparators(outputDir)));
+    while (nativeDir.length() > 3 && nativeDir.endsWith(QLatin1Char('\\'))) {
+        nativeDir.chop(1);
+    }
+    int bestLen = nativeDir.length();
+#ifdef _WIN32
+    if (bestLen > 120) {
+        std::wstring wideQuery = nativeDir.toStdWString();
+        if (wideQuery.rfind(L"\\\\?\\", 0) != 0) {
+            if (wideQuery.rfind(L"\\\\", 0) == 0) {
+                wideQuery = L"\\\\?\\UNC\\" + wideQuery.substr(2);
+            } else if (wideQuery.size() >= 2 && wideQuery[1] == L':') {
+                wideQuery = L"\\\\?\\" + wideQuery;
+            }
+        }
+        const DWORD needed = GetShortPathNameW(wideQuery.c_str(), nullptr, 0);
+        if (needed > 0) {
+            std::wstring shortBuf(needed, L'\0');
+            const DWORD written = GetShortPathNameW(wideQuery.c_str(), shortBuf.data(), needed);
+            if (written > 0 && written < needed) {
+                shortBuf.resize(written);
+                if (shortBuf.rfind(L"\\\\?\\UNC\\", 0) == 0) {
+                    shortBuf = L"\\\\" + shortBuf.substr(8);
+                } else if (shortBuf.rfind(L"\\\\?\\", 0) == 0) {
+                    shortBuf = shortBuf.substr(4);
+                }
+                if (static_cast<int>(shortBuf.size()) < bestLen) {
+                    bestLen = static_cast<int>(shortBuf.size());
+                }
+            }
+        }
+    }
+#endif
+    return bestLen;
+}
+
+} // namespace
 
 QString CommandBuilder::sanitizeFilename(const QString &input) {
     if (input.trimmed().isEmpty()) return QString();
@@ -17,6 +105,27 @@ QString CommandBuilder::sanitizeFilename(const QString &input) {
         cleaned = cleaned.left(150).trimmed();
     }
     return cleaned;
+}
+
+QString CommandBuilder::escapeOutputTemplateLiteral(const QString &literal) {
+    QString escaped = literal;
+    escaped.replace(QLatin1Char('%'), QStringLiteral("%%"));
+    return escaped;
+}
+
+int CommandBuilder::computeMaxStemLength(const QString &outputDir, int fixedSuffixChars, int defaultCap) {
+    // Reserve budget inside Windows MAX_PATH (260 including NUL) for the extra per-job staging
+    // folder ("\.uml_<12hex>_99\" = 21 chars), fixed template suffixes, and yt-dlp/ffmpeg
+    // temporary extensions (".f999.mp4.part-Frag9999" / ".keyframes.temp.webm" = 24 chars),
+    // because embedded ffmpeg.exe is not longPathAware.
+    static constexpr int kMaxPathSafeLimit = 259;
+    static constexpr int kStagingDirReserve = 19;
+    static constexpr int kTempExtReserve = 22;
+    static constexpr int kMinStemChars = 8;
+
+    const int dirLen = effectiveOutputDirLength(outputDir);
+    const int budget = kMaxPathSafeLimit - dirLen - kStagingDirReserve - qMax(0, fixedSuffixChars) - kTempExtReserve;
+    return qBound(kMinStemChars, budget, qMax(kMinStemChars, defaultCap));
 }
 
 QString CommandBuilder::formatTimestamp(const QString &input) {
@@ -71,24 +180,6 @@ QString CommandBuilder::findFfmpegDir() {
     return QString();
 }
 
-static bool isUrlHostInDomain(const QString &url, const QString &domain) {
-    const QUrl parsed = QUrl::fromUserInput(url.trimmed());
-    const QString host = parsed.host().toLower();
-    if (host.isEmpty()) {
-        return false;
-    }
-    const QString target = domain.toLower();
-    return host == target || host.endsWith(QLatin1Char('.') + target);
-}
-
-static QString resolveApplicationDir() {
-    const QString overrideDir = qEnvironmentVariable("UML_APP_DIR").trimmed();
-    if (!overrideDir.isEmpty()) {
-        return overrideDir;
-    }
-    return QCoreApplication::applicationDirPath();
-}
-
 QString CommandBuilder::findBundledJsRuntimePath() {
     const QString appDir = resolveApplicationDir();
     if (appDir.isEmpty()) {
@@ -129,6 +220,41 @@ QString CommandBuilder::jsRuntimeArgValue() {
     return QString();
 }
 
+QString CommandBuilder::computeJobKey(
+    const QString &url,
+    const QString &quality,
+    DownloadMode mode,
+    const QString &customName,
+    const QString &timeStart,
+    const QString &timeEnd
+) {
+    const QString targetUrl = normalizeTargetUrl(url);
+    const QString modeStr = (mode == DownloadMode::Audio)
+        ? QStringLiteral("audio")
+        : ((mode == DownloadMode::Thumbnail) ? QStringLiteral("thumbnail") : QStringLiteral("video"));
+    const QString normQuality = normalizeQualityToken(quality);
+
+    QString cropSpec;
+    if (mode != DownloadMode::Thumbnail) {
+        const QString formattedStart = formatTimestamp(timeStart);
+        const QString formattedEnd = formatTimestamp(timeEnd);
+        if (!formattedStart.isEmpty() || !formattedEnd.isEmpty()) {
+            const QString startSpec = formattedStart.isEmpty() ? QStringLiteral("00:00:00") : formattedStart;
+            const QString endSpec = formattedEnd.isEmpty() ? QStringLiteral("inf") : formattedEnd;
+            cropSpec = QStringLiteral("*%1-%2").arg(startSpec, endSpec);
+        }
+    }
+
+    const QString normName = sanitizeFilename(customName);
+    const QString canonical = targetUrl + QLatin1Char('\n')
+                            + modeStr + QLatin1Char('\n')
+                            + normQuality + QLatin1Char('\n')
+                            + cropSpec + QLatin1Char('\n')
+                            + normName;
+    const QByteArray digest = QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QString::fromLatin1(digest.left(12)).toLower();
+}
+
 QStringList CommandBuilder::buildCommand(
     const QString &url,
     const QString &quality,
@@ -142,6 +268,10 @@ QStringList CommandBuilder::buildCommand(
 
     args << findYtDlpCmd();
 
+    // Ignore user/system yt-dlp config files (e.g. --quiet, -o, -P, -i) so app invariants hold,
+    // and refuse overwriting existing files as defense-in-depth alongside per-job staging.
+    args << "--ignore-config";
+    args << "--no-overwrites";
     args << "--newline";
     args << "--progress";
     args << "--no-cache-dir";
@@ -245,36 +375,40 @@ QStringList CommandBuilder::buildCommand(
     QString outputTemplate;
 
     if (!sanitized.isEmpty()) {
+        // Reserve space for optional playlist index ("_9999") and "_preview" suffix within MAX_PATH,
+        // then escape literal '%' so yt-dlp never expands user text as template fields.
+        const int customFixedSuffix = (mode == DownloadMode::Thumbnail) ? 13 : 5;
+        const int maxCustomLen = computeMaxStemLength(outputDir, customFixedSuffix, 150);
+        if (sanitized.length() > maxCustomLen) {
+            sanitized = sanitized.left(maxCustomLen).trimmed();
+        }
+        const QString escaped = escapeOutputTemplateLiteral(sanitized);
         if (mode == DownloadMode::Thumbnail) {
-            outputTemplate = QDir(outputDir).filePath(sanitized + "_preview.%(ext)s");
+            outputTemplate = QDir(outputDir).filePath(escaped + QStringLiteral("%(playlist_index&_{}|)s_preview.%(ext)s"));
         } else {
-            outputTemplate = QDir(outputDir).filePath(sanitized + ".%(ext)s");
+            outputTemplate = QDir(outputDir).filePath(escaped + QStringLiteral("%(playlist_index&_{}|)s.%(ext)s"));
         }
     } else {
-        // Cap %(title)s to 120 Unicode characters to avoid Windows MAX_PATH failures on long
-        // third-party post titles while keeping height, crop-range, and _preview suffixes intact.
+        // Dynamically cap %(title)s (up to 120 Unicode chars on normal paths) so staging dir +
+        // title + height/crop/_preview suffixes + temp extensions stay under Windows MAX_PATH.
+        const int autoFixedSuffix = (mode == DownloadMode::Thumbnail)
+            ? 8
+            : ((mode == DownloadMode::Audio) ? cropSuffix.length() : (8 + cropSuffix.length()));
+        const int titleCap = computeMaxStemLength(outputDir, autoFixedSuffix, 120);
+        const QString titleField = QStringLiteral("%(title).%1s").arg(titleCap);
+
         if (mode == DownloadMode::Thumbnail) {
-            outputTemplate = QDir(outputDir).filePath("%(title).120s_preview.%(ext)s");
+            outputTemplate = QDir(outputDir).filePath(titleField + QStringLiteral("_preview.%(ext)s"));
         } else if (mode == DownloadMode::Audio) {
-            outputTemplate = QDir(outputDir).filePath("%(title).120s" + cropSuffix + ".%(ext)s");
+            outputTemplate = QDir(outputDir).filePath(titleField + cropSuffix + QStringLiteral(".%(ext)s"));
         } else {
-            outputTemplate = QDir(outputDir).filePath("%(title).120s%(height& [{}p]|)s" + cropSuffix + ".%(ext)s");
+            outputTemplate = QDir(outputDir).filePath(titleField + QStringLiteral("%(height& [{}p]|)s") + cropSuffix + QStringLiteral(".%(ext)s"));
         }
     }
 
     outputTemplate = QDir::toNativeSeparators(outputTemplate);
     args << "-o" << outputTemplate;
-
-    // Clean TikTok tracking URL parameters (e.g. ?is_from_webapp=1&sender_device=pc)
-    QString targetUrl = url.trimmed();
-    if (isTikTok) {
-        int qIdx = targetUrl.indexOf('?');
-        if (qIdx != -1) {
-            targetUrl = targetUrl.left(qIdx);
-        }
-    }
-
-    args << targetUrl;
+    args << normalizeTargetUrl(url);
 
     return args;
 }

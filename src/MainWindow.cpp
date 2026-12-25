@@ -234,6 +234,7 @@ void MainWindow::onStartDownload(DownloadMode mode) {
     }
 
     QStringList args = CommandBuilder::buildCommand(url, quality, mode, outputDir, customName, timeStart, timeEnd);
+    const QString jobKey = CommandBuilder::computeJobKey(url, quality, mode, customName, timeStart, timeEnd);
 
     m_isDownloadActive = true;
     m_mainPanel->setGuiDownloadingState(true);
@@ -251,7 +252,7 @@ void MainWindow::onStartDownload(DownloadMode mode) {
     }
     m_mainPanel->appendLog(QString("📂  Папка: %1").arg(outputDir));
 
-    m_runner->startDownload(args, outputDir);
+    m_runner->startDownload(args, outputDir, jobKey);
 
     // If QProcess failed to start (e.g. yt-dlp.exe missing), QProcess::finished will not fire;
     // re-enable buttons immediately so the UI can never stay stuck disabled.
@@ -299,7 +300,7 @@ void MainWindow::onProgressUpdated(const ParsedProgress &progress) {
 }
 
 void MainWindow::onLogEmitted(const QString &rawLine) {
-    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[Thumbnails]", "Не найден Node.js или Deno"};
+    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[Thumbnails]", "Не найден Node.js или Deno", "❌", "⚠"};
     bool important = false;
     for (const QString &kw : keywords) {
         if (rawLine.contains(kw)) {

@@ -1,13 +1,18 @@
 #include "ProcessRunner.h"
 #include "CommandBuilder.h"
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
-#include <QThread>
-#include <QSet>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSet>
+#include <QThread>
 #include <windows.h>
 #include <tlhelp32.h>
+#include <string>
 
 typedef LONG (NTAPI *pfnNtSuspendProcess)(HANDLE ProcessHandle);
 typedef LONG (NTAPI *pfnNtResumeProcess)(HANDLE ProcessHandle);
@@ -15,7 +20,14 @@ typedef LONG (NTAPI *pfnNtResumeProcess)(HANDLE ProcessHandle);
 static pfnNtSuspendProcess g_NtSuspendProcess = nullptr;
 static pfnNtResumeProcess g_NtResumeProcess = nullptr;
 
-static double parseTimeToSecondsHelper(const QString &tsStr) {
+namespace {
+
+constexpr const wchar_t *kLockFileNameW = L".uml.lock";
+const QString kLockFileName = QStringLiteral(".uml.lock");
+const QString kDoneFileName = QStringLiteral(".uml.done");
+const QString kArchiveFileName = QStringLiteral(".uml.archive");
+
+double parseTimeToSecondsHelper(const QString &tsStr) {
     if (tsStr.trimmed().isEmpty()) return -1.0;
     QString str = tsStr.trimmed();
 
@@ -38,7 +50,7 @@ static double parseTimeToSecondsHelper(const QString &tsStr) {
     return -1.0;
 }
 
-static void initNtApis() {
+void initNtApis() {
     if (!g_NtSuspendProcess) {
         HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
         if (hNtdll) {
@@ -48,7 +60,7 @@ static void initNtApis() {
     }
 }
 
-static QString decodeProcessOutput(const QByteArray &data) {
+QString decodeProcessOutput(const QByteArray &data) {
     QString utf8Str = QString::fromUtf8(data);
     if (!utf8Str.contains(QChar(0xFFFD))) {
         return utf8Str;
@@ -56,69 +68,305 @@ static QString decodeProcessOutput(const QByteArray &data) {
     return QString::fromLocal8Bit(data);
 }
 
-static bool tryRemoveFileWithRetry(const QString &filePath) {
-    if (!QFile::exists(filePath)) return true;
+QString pathKey(const QString &path) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
+}
 
+QString cleanAbsolutePath(const QString &path) {
+    QString norm = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (!QFileInfo(norm).isAbsolute()) {
+        norm = QDir::cleanPath(QDir(QDir::currentPath()).filePath(norm));
+    }
+    return norm;
+}
+
+std::wstring toWinLongPath(const QString &path) {
+    QString native = QDir::toNativeSeparators(cleanAbsolutePath(path));
+    while (native.length() > 3 && native.endsWith(QLatin1Char('\\'))) {
+        native.chop(1);
+    }
+    std::wstring wide = native.toStdWString();
+    if (wide.rfind(L"\\\\?\\", 0) == 0) {
+        return wide;
+    }
+    if (wide.rfind(L"\\\\", 0) == 0) {
+        return L"\\\\?\\UNC\\" + wide.substr(2);
+    }
+    if (wide.size() >= 2 && wide[1] == L':') {
+        return L"\\\\?\\" + wide;
+    }
+    return wide;
+}
+
+QString stripWinLongPrefix(const std::wstring &wide) {
+    if (wide.rfind(L"\\\\?\\UNC\\", 0) == 0) {
+        return QString::fromStdWString(L"\\\\" + wide.substr(8));
+    }
+    if (wide.rfind(L"\\\\?\\", 0) == 0) {
+        return QString::fromStdWString(wide.substr(4));
+    }
+    return QString::fromStdWString(wide);
+}
+
+bool isReparsePointWin32(const QString &path) {
+    const DWORD attrs = GetFileAttributesW(toWinLongPath(path).c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
+bool isValidStagingDirName(const QString &name) {
+    static const QRegularExpression rx(QStringLiteral(R"(^\.uml_[0-9a-f]{12}(?:_\d+)?$)"));
+    return rx.match(name).hasMatch();
+}
+
+bool isInternalControlFileName(const QString &name) {
+    return name.startsWith(QStringLiteral(".uml."), Qt::CaseInsensitive);
+}
+
+bool isDirectSafeStagingChild(const QString &stagingDir, const QString &expectedOutputDir) {
+    if (stagingDir.isEmpty() || expectedOutputDir.isEmpty()) {
+        return false;
+    }
+    const QString cleanStage = cleanAbsolutePath(stagingDir);
+    const QString cleanOut = cleanAbsolutePath(expectedOutputDir);
+    const QFileInfo fi(cleanStage);
+    if (!isValidStagingDirName(fi.fileName())) {
+        return false;
+    }
+    const QString parentDir = cleanAbsolutePath(fi.path());
+    if (parentDir.compare(cleanOut, Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    return !isReparsePointWin32(cleanStage);
+}
+
+QString resolveShortPathIfLong(const QString &dirPath) {
+    QString native = QDir::toNativeSeparators(cleanAbsolutePath(dirPath));
+    while (native.length() > 3 && native.endsWith(QLatin1Char('\\'))) {
+        native.chop(1);
+    }
+    if (native.length() <= 120) {
+        return native;
+    }
+    const std::wstring wideLong = toWinLongPath(native);
+    const DWORD needed = GetShortPathNameW(wideLong.c_str(), nullptr, 0);
+    if (needed == 0) {
+        return native;
+    }
+    std::wstring shortBuf(needed, L'\0');
+    const DWORD written = GetShortPathNameW(wideLong.c_str(), shortBuf.data(), needed);
+    if (written == 0 || written >= needed) {
+        return native;
+    }
+    shortBuf.resize(written);
+    const QString candidate = stripWinLongPrefix(shortBuf);
+    if (!candidate.isEmpty() && candidate.length() < native.length()) {
+        return candidate;
+    }
+    return native;
+}
+
+QString finalNormalizedWinPath(const QString &path) {
+    const std::wstring wPath = toWinLongPath(path);
+    HANDLE h = CreateFileW(
+        wPath.c_str(),
+        0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return QString();
+    }
+    const DWORD needed = GetFinalPathNameByHandleW(h, nullptr, 0, FILE_NAME_NORMALIZED);
+    QString result;
+    if (needed > 0) {
+        std::wstring buf(needed, L'\0');
+        const DWORD written = GetFinalPathNameByHandleW(h, buf.data(), needed, FILE_NAME_NORMALIZED);
+        if (written > 0 && written < needed) {
+            buf.resize(written);
+            result = cleanAbsolutePath(stripWinLongPrefix(buf));
+        }
+    }
+    CloseHandle(h);
+    return result;
+}
+
+bool deleteFileWithRetryWin32(const QString &filePath) {
+    const std::wstring wPath = toWinLongPath(filePath);
+    const DWORD attrs = GetFileAttributesW(wPath.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        return true;
+    }
+    const bool isReparse = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     for (int attempt = 1; attempt <= 10; ++attempt) {
-        if (QFile::remove(filePath)) {
+        if (!isReparse && (attrs & FILE_ATTRIBUTE_READONLY)) {
+            SetFileAttributesW(wPath.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY);
+        }
+        if (DeleteFileW(wPath.c_str())) {
             return true;
         }
-        QThread::msleep(150);
+        const DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+            return true;
+        }
+        QThread::msleep(100);
     }
     return false;
 }
 
-// ---- File tracking used by cleanup -------------------------------------------------------
-// yt-dlp prints the final path of every file it creates. Cleanup relies exclusively on these
-// reported paths plus their well-known temporary siblings, so it can never touch files that do
-// not belong to the current download: no directory globbing, no modification-time heuristics.
-
-// Absolute, '/'-separated form of a path printed by yt-dlp
-static QString normalizeReportedPath(const QString &path) {
-    QString normalized = QDir::cleanPath(QDir::fromNativeSeparators(path));
-    if (QFileInfo(normalized).isAbsolute()) {
-        return normalized;
+bool removeDirectoryWithRetryWin32(const QString &dirPath) {
+    const std::wstring wPath = toWinLongPath(dirPath);
+    const DWORD attrs = GetFileAttributesW(wPath.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        return true;
     }
-    // yt-dlp inherits our working directory
-    return QDir::cleanPath(QDir(QDir::currentPath()).filePath(normalized));
+    for (int attempt = 1; attempt <= 10; ++attempt) {
+        if (RemoveDirectoryW(wPath.c_str())) {
+            return true;
+        }
+        const DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+            return true;
+        }
+        QThread::msleep(100);
+    }
+    return false;
 }
 
-// Case-insensitive identity of a path (NTFS is case-insensitive)
-static QString pathKey(const QString &path) {
-    return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
+// Deletes dirPath and its contents without EVER traversing any NTFS junction or symlink.
+bool removeDirTreeNoFollowWin32(const QString &dirPath) {
+    const std::wstring wDir = toWinLongPath(dirPath);
+    const DWORD dirAttrs = GetFileAttributesW(wDir.c_str());
+    if (dirAttrs == INVALID_FILE_ATTRIBUTES) {
+        return true;
+    }
+    if ((dirAttrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        // Detach the junction/directory symlink itself; never traverse into its target.
+        if ((dirAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            return removeDirectoryWithRetryWin32(dirPath);
+        }
+        return deleteFileWithRetryWin32(dirPath);
+    }
+    if ((dirAttrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        return deleteFileWithRetryWin32(dirPath);
+    }
+
+    WIN32_FIND_DATAW ffd;
+    const std::wstring pattern = wDir + L"\\*";
+    HANDLE hFind = FindFirstFileW(pattern.c_str(), &ffd);
+    bool allOk = true;
+    if (hFind != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(ffd.cFileName, L".") == 0 || wcscmp(ffd.cFileName, L"..") == 0) {
+                continue;
+            }
+            const QString childPath = cleanAbsolutePath(dirPath) + QLatin1Char('/') + QString::fromWCharArray(ffd.cFileName);
+            const bool isDir = (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            const bool isReparse = (ffd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+            if (isReparse) {
+                // NEVER follow junctions or symlinks into external targets.
+                if (isDir) {
+                    if (!removeDirectoryWithRetryWin32(childPath)) allOk = false;
+                } else {
+                    if (!deleteFileWithRetryWin32(childPath)) allOk = false;
+                }
+            } else if (isDir) {
+                if (!removeDirTreeNoFollowWin32(childPath)) allOk = false;
+            } else {
+                if (!deleteFileWithRetryWin32(childPath)) allOk = false;
+            }
+        } while (FindNextFileW(hFind, &ffd));
+        FindClose(hFind);
+    }
+
+    if (!removeDirectoryWithRetryWin32(dirPath)) {
+        allOk = false;
+    }
+    return allOk;
 }
 
-static bool isStandaloneImage(const QString &path) {
+bool removeStagingDirectorySafe(const QString &stagingDir, const QString &expectedOutputDir, bool requireLockFile = true) {
+    if (!isDirectSafeStagingChild(stagingDir, expectedOutputDir)) {
+        return false;
+    }
+    if (requireLockFile) {
+        const QString lockPath = QDir(stagingDir).filePath(kLockFileName);
+        const DWORD lockAttrs = GetFileAttributesW(toWinLongPath(lockPath).c_str());
+        if (lockAttrs == INVALID_FILE_ATTRIBUTES ||
+            (lockAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+            (lockAttrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            return false;
+        }
+    }
+    return removeDirTreeNoFollowWin32(stagingDir);
+}
+
+bool hasResumableStagingPayload(const QString &stagingDir, const QString &archiveFilePath) {
+    if (stagingDir.isEmpty()) return false;
+    const DWORD archAttrs = GetFileAttributesW(toWinLongPath(archiveFilePath).c_str());
+    if (archAttrs != INVALID_FILE_ATTRIBUTES && (archAttrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        WIN32_FILE_ATTRIBUTE_DATA fad;
+        if (GetFileAttributesExW(toWinLongPath(archiveFilePath).c_str(), GetFileExInfoStandard, &fad)) {
+            if (fad.nFileSizeHigh > 0 || fad.nFileSizeLow > 0) {
+                return true;
+            }
+        }
+    }
+
+    WIN32_FIND_DATAW ffd;
+    const std::wstring pattern = toWinLongPath(stagingDir) + L"\\*";
+    HANDLE hFind = FindFirstFileW(pattern.c_str(), &ffd);
+    if (hFind == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    bool found = false;
+    do {
+        if (wcscmp(ffd.cFileName, L".") == 0 || wcscmp(ffd.cFileName, L"..") == 0) {
+            continue;
+        }
+        const QString name = QString::fromWCharArray(ffd.cFileName);
+        if (!isInternalControlFileName(name)) {
+            found = true;
+            break;
+        }
+    } while (FindNextFileW(hFind, &ffd));
+    FindClose(hFind);
+    return found;
+}
+
+quint64 fileTimeToUint64(const FILETIME &ft) {
+    return (static_cast<quint64>(ft.dwHighDateTime) << 32) | static_cast<quint64>(ft.dwLowDateTime);
+}
+
+quint64 currentFileTimeUint64() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    return fileTimeToUint64(ft);
+}
+
+void touchHandleMtimeNow(HANDLE hFile) {
+    if (hFile == nullptr || hFile == INVALID_HANDLE_VALUE) return;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    SetFileTime(hFile, nullptr, nullptr, &now);
+}
+
+bool isStandaloneImage(const QString &path) {
     static const QStringList imageSuffixes = {"jpg", "jpeg", "png", "webp"};
     return imageSuffixes.contains(QFileInfo(path).suffix(), Qt::CaseInsensitive);
 }
 
-static bool isPathInsideDir(const QString &absPath, const QString &dir) {
-    QString prefix = QDir::cleanPath(QDir(QDir::fromNativeSeparators(dir)).absolutePath());
-    if (!prefix.endsWith('/')) {
-        prefix += '/';
-    }
-    return absPath.compare(prefix, Qt::CaseInsensitive) == 0
-        || absPath.startsWith(prefix, Qt::CaseInsensitive);
-}
-
-// Every file a yt-dlp output line announces it creates or rewrites in this session:
-//  - "[download] Destination: X", "[ExtractAudio] Destination: X", "...; Destination: X"
-//  - "[info] Writing video thumbnail [N] to: X"
-//  - "[Merger] Merging formats into \"X\""
-//  - thumbnail/embed steps: "Converting thumbnail \"A\" to <ext>" and "Correcting thumbnail
-//    \"A\" extension to <ext>" (the result is A with another extension), "Adding thumbnail to
-//    \"X\"", "Adding metadata to \"X\"", "Re-encoding \"X\" ..."
-// Files that are only mentioned as already downloaded are deliberately not matched.
-static QStringList reportedFilePaths(const QString &line) {
-    static QRegularExpression rxDestination(R"re(\bDestination:\s*(.+)$)re");
+// Anchored file announcements from yt-dlp output lines (used for error-exit temp pruning).
+QStringList reportedFilePaths(const QString &line) {
+    static QRegularExpression rxDestination(R"re(^\[[\w:-]+\]\s+(?:.*?\b)?Destination:\s*(.+)$)re");
     static QRegularExpression rxWritingThumbnail(
-        R"re(\bWriting\s+\S+(?:\s+\S+)?\s+thumbnail(?:\s+\S+)?\s+to:\s*(.+)$)re",
+        R"re(^\[[\w:-]+\]\s+Writing\s+\S+(?:\s+\S+)?\s+thumbnail(?:\s+\S+)?\s+to:\s*(.+)$)re",
         QRegularExpression::CaseInsensitiveOption);
-    static QRegularExpression rxMerging(R"re(Merging\s+formats\s+into\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
-    static QRegularExpression rxThumbnailConvert(R"re((?:Converting|Correcting)\s+thumbnail\s+"([^"]+)"\s+(?:to|extension\s+to)\s+(\w+))re", QRegularExpression::CaseInsensitiveOption);
-    static QRegularExpression rxInPlace(R"re((?:Adding|Embedding)\s+(?:thumbnail|metadata|subtitles|chapters)\s+(?:to|in)\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
-    static QRegularExpression rxReencode(R"re(Re-encoding\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
+    static QRegularExpression rxMerging(R"re(^\[[\w:-]+\]\s+Merging\s+formats\s+into\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
+    static QRegularExpression rxThumbnailConvert(R"re(^\[[\w:-]+\]\s+(?:Converting|Correcting)\s+thumbnail\s+"([^"]+)"\s+(?:to|extension\s+to)\s+(\w+))re", QRegularExpression::CaseInsensitiveOption);
+    static QRegularExpression rxInPlace(R"re(^\[[\w:-]+\]\s+(?:.*?\b)?(?:Adding|Embedding)\s+(?:thumbnail|metadata|subtitles|chapters)\s+(?:to|in)\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
+    static QRegularExpression rxReencode(R"re(^\[[\w:-]+\]\s+Re-encoding\s+"([^"]+)")re", QRegularExpression::CaseInsensitiveOption);
 
     QStringList paths;
 
@@ -126,17 +374,14 @@ static QStringList reportedFilePaths(const QString &line) {
     if (match.hasMatch()) {
         paths << match.captured(1).trimmed();
     }
-
     match = rxWritingThumbnail.match(line);
     if (match.hasMatch()) {
         paths << match.captured(1).trimmed();
     }
-
     match = rxMerging.match(line);
     if (match.hasMatch()) {
         paths << match.captured(1).trimmed();
     }
-
     match = rxThumbnailConvert.match(line);
     if (match.hasMatch()) {
         const QString source = match.captured(1).trimmed();
@@ -144,12 +389,10 @@ static QStringList reportedFilePaths(const QString &line) {
         paths << source
               << sourceInfo.path() + '/' + sourceInfo.completeBaseName() + '.' + match.captured(2).trimmed();
     }
-
     match = rxInPlace.match(line);
     if (match.hasMatch()) {
         paths << match.captured(1).trimmed();
     }
-
     match = rxReencode.match(line);
     if (match.hasMatch()) {
         paths << match.captured(1).trimmed();
@@ -158,9 +401,7 @@ static QStringList reportedFilePaths(const QString &line) {
     return paths;
 }
 
-// Post-processor temporary files yt-dlp creates next to a final file: "<name>.temp.<ext>" and
-// "<name>.keyframes.temp.<ext>".
-static QStringList postProcessorTempSiblings(const QString &finalPath) {
+QStringList postProcessorTempSiblings(const QString &finalPath) {
     const QFileInfo info(finalPath);
     QStringList siblings;
     if (!info.suffix().isEmpty()) {
@@ -171,47 +412,333 @@ static QStringList postProcessorTempSiblings(const QString &finalPath) {
     return siblings;
 }
 
-// Temporary files yt-dlp creates next to a final file while producing it: "<final>.part",
-// "<final>.ytdl", "<final>.part-Frag<N>" (HLS/DASH fragments) and the "<name>.temp.<ext>" /
-// "<name>.keyframes.temp.<ext>" outputs of its ffmpeg post-processors.
-static QStringList knownTempSiblings(const QString &finalPath) {
-    const QFileInfo info(finalPath);
-    QStringList siblings;
-    for (const QString &suffix : {QStringLiteral("part"), QStringLiteral("ytdl"), QStringLiteral("temp")}) {
-        siblings << finalPath + '.' + suffix;
-    }
-    siblings << postProcessorTempSiblings(finalPath);
+QString deriveJobHashFromArgs(const QStringList &args, const QString &outputDir) {
+    QStringList keyParts;
+    const bool isThumb = args.contains(QStringLiteral("--skip-download"));
+    const bool isAudio = !isThumb && (args.contains(QStringLiteral("-x")) || args.contains(QStringLiteral("--audio-format")));
+    keyParts << (isThumb ? QStringLiteral("thumbnail") : (isAudio ? QStringLiteral("audio") : QStringLiteral("video")));
 
-    // Matched by plain prefix on purpose: file names often contain glob metacharacters ("[1080p]")
-    const QString fragmentPrefix = info.fileName() + ".part-Frag";
-    const QDir dir(info.path());
-    const QStringList fileNames = dir.entryList(QDir::Files);
-    for (const QString &name : fileNames) {
-        if (name.startsWith(fragmentPrefix)) {
-            siblings << dir.filePath(name);
+    const int fIdx = args.indexOf(QStringLiteral("-f"));
+    if (fIdx >= 0 && fIdx + 1 < args.size()) {
+        keyParts << args[fIdx + 1];
+    }
+    const int secIdx = args.indexOf(QStringLiteral("--download-sections"));
+    if (secIdx >= 0 && secIdx + 1 < args.size()) {
+        keyParts << args[secIdx + 1];
+    }
+    const int oIdx = args.indexOf(QStringLiteral("-o"));
+    if (oIdx >= 0 && oIdx + 1 < args.size()) {
+        keyParts << QFileInfo(args[oIdx + 1]).fileName();
+    }
+
+    // Include target URL / scenario arguments (excluding outputDir path itself)
+    const QString outKey = pathKey(outputDir);
+    for (int i = 1; i < args.size(); ++i) {
+        const QString &a = args[i];
+        if (a == QStringLiteral("-o") || a == QStringLiteral("--ffmpeg-location") ||
+            a == QStringLiteral("--js-runtimes") || a == QStringLiteral("-f") ||
+            a == QStringLiteral("--download-sections") || a == QStringLiteral("-P")) {
+            ++i;
+            continue;
+        }
+        if (a.startsWith(QLatin1Char('-'))) {
+            continue;
+        }
+        if (pathKey(a) == outKey) {
+            continue;
+        }
+        keyParts << a;
+    }
+
+    const QByteArray digest = QCryptographicHash::hash(keyParts.join(QLatin1Char('\n')).toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QString::fromLatin1(digest.left(12)).toLower();
+}
+
+bool appendUtf8LineWin32(const QString &filePath, const QString &line) {
+    const std::wstring wPath = toWinLongPath(filePath);
+    HANDLE h = CreateFileW(
+        wPath.c_str(),
+        FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const QByteArray payload = (line + QLatin1Char('\n')).toUtf8();
+    DWORD written = 0;
+    const BOOL ok = WriteFile(h, payload.constData(), static_cast<DWORD>(payload.size()), &written, nullptr);
+    CloseHandle(h);
+    return ok && written == static_cast<DWORD>(payload.size());
+}
+
+bool writeUtf8LinesWin32(const QString &filePath, const QStringList &lines) {
+    const std::wstring wPath = toWinLongPath(filePath);
+    HANDLE h = CreateFileW(
+        wPath.c_str(),
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    QByteArray payload;
+    for (const QString &l : lines) {
+        payload += l.toUtf8();
+        payload += '\n';
+    }
+    DWORD written = 0;
+    const BOOL ok = payload.isEmpty() ||
+        (WriteFile(h, payload.constData(), static_cast<DWORD>(payload.size()), &written, nullptr) &&
+         written == static_cast<DWORD>(payload.size()));
+    CloseHandle(h);
+    return ok;
+}
+
+bool readFileSliceWin32(const QString &filePath, qint64 offset, QByteArray &outBytes) {
+    outBytes.clear();
+    const std::wstring wPath = toWinLongPath(filePath);
+    HANDLE h = CreateFileW(
+        wPath.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    LARGE_INTEGER li;
+    li.QuadPart = offset;
+    if (SetFilePointerEx(h, li, nullptr, FILE_BEGIN)) {
+        char buf[8192];
+        DWORD bytesRead = 0;
+        while (ReadFile(h, buf, sizeof(buf), &bytesRead, nullptr) && bytesRead > 0) {
+            outBytes.append(buf, static_cast<int>(bytesRead));
         }
     }
-    return siblings;
+    CloseHandle(h);
+    return true;
+}
+
+struct DoneLineParsed {
+    QString archiveKey;
+    QStringList filePaths;
+};
+
+DoneLineParsed parseDoneLine(const QString &rawLine) {
+    DoneLineParsed out;
+    const QString trimmed = rawLine.trimmed();
+    if (trimmed.isEmpty() || trimmed == QStringLiteral("NA")) {
+        return out;
+    }
+
+    auto parseJsonArray = [&](const QByteArray &jsonBytes) {
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &err);
+        if (err.error == QJsonParseError::NoError && doc.isArray()) {
+            const QJsonArray arr = doc.array();
+            for (const QJsonValue &v : arr) {
+                if (v.isString()) {
+                    const QString p = v.toString().trimmed();
+                    if (!p.isEmpty() && p != QStringLiteral("NA")) {
+                        out.filePaths.append(p);
+                    }
+                }
+            }
+        }
+    };
+
+    const int tabIdx = trimmed.indexOf(QLatin1Char('\t'));
+    if (tabIdx >= 0) {
+        const QString left = trimmed.left(tabIdx).trimmed();
+        const QString right = trimmed.mid(tabIdx + 1).trimmed();
+        static const QRegularExpression rxWhitespace(QStringLiteral("\\s+"));
+        const QStringList archiveTokens = left.split(rxWhitespace, Qt::SkipEmptyParts);
+        if (archiveTokens.size() == 2 &&
+            archiveTokens[0] != QStringLiteral("NA") &&
+            archiveTokens[1] != QStringLiteral("NA")) {
+            out.archiveKey = archiveTokens[0] + QLatin1Char(' ') + archiveTokens[1];
+        }
+        parseJsonArray(right.toUtf8());
+        return out;
+    }
+
+    if (trimmed.startsWith(QLatin1Char('['))) {
+        parseJsonArray(trimmed.toUtf8());
+        return out;
+    }
+
+    out.filePaths.append(trimmed);
+    return out;
+}
+
+// Resolves a path reported by yt-dlp into its canonical path inside m_stagingDir, handling
+// 8.3 short-path aliasing between m_effectiveStagingDir and m_stagingDir. Rejects anything
+// outside m_stagingDir, directories, reparse points, and internal .uml.* control files.
+QString resolveReportedStagedFile(const QString &rawReportedPath,
+                                  const QString &stagingDir,
+                                  const QString &effectiveStagingDir) {
+    if (rawReportedPath.trimmed().isEmpty() || stagingDir.isEmpty()) {
+        return QString();
+    }
+    QString candidate = QDir::cleanPath(QDir::fromNativeSeparators(rawReportedPath.trimmed()));
+    if (!QFileInfo(candidate).isAbsolute()) {
+        candidate = QDir::cleanPath(QDir(stagingDir).filePath(candidate));
+    }
+
+    const QFileInfo fi(candidate);
+    const QString fileName = fi.fileName();
+    if (fileName.isEmpty() || isInternalControlFileName(fileName)) {
+        return QString();
+    }
+
+    const QString parentNorm = cleanAbsolutePath(fi.path());
+    const QString stageNorm = cleanAbsolutePath(stagingDir);
+    const QString effNorm = effectiveStagingDir.isEmpty() ? stageNorm : cleanAbsolutePath(effectiveStagingDir);
+
+    bool insideStaging = (parentNorm.compare(stageNorm, Qt::CaseInsensitive) == 0) ||
+                         (parentNorm.compare(effNorm, Qt::CaseInsensitive) == 0);
+    QString relSubPath = fileName;
+
+    if (!insideStaging) {
+        // Handle nested subdir or short/long path alias via Win32 normalized path
+        const QString stagePrefix = stageNorm.endsWith('/') ? stageNorm : (stageNorm + '/');
+        const QString effPrefix = effNorm.endsWith('/') ? effNorm : (effNorm + '/');
+        if (candidate.startsWith(stagePrefix, Qt::CaseInsensitive)) {
+            insideStaging = true;
+            relSubPath = candidate.mid(stagePrefix.length());
+        } else if (candidate.startsWith(effPrefix, Qt::CaseInsensitive)) {
+            insideStaging = true;
+            relSubPath = candidate.mid(effPrefix.length());
+        } else {
+            const QString finalParent = finalNormalizedWinPath(parentNorm);
+            const QString finalStage = finalNormalizedWinPath(stageNorm);
+            if (!finalParent.isEmpty() && !finalStage.isEmpty()) {
+                if (finalParent.compare(finalStage, Qt::CaseInsensitive) == 0) {
+                    insideStaging = true;
+                } else {
+                    const QString finalPrefix = finalStage.endsWith('/') ? finalStage : (finalStage + '/');
+                    if (finalParent.startsWith(finalPrefix, Qt::CaseInsensitive)) {
+                        insideStaging = true;
+                        relSubPath = finalParent.mid(finalPrefix.length()) + QLatin1Char('/') + fileName;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!insideStaging) {
+        return QString();
+    }
+
+    const QString resolved = cleanAbsolutePath(QDir(stageNorm).filePath(relSubPath));
+    // Re-verify no ".." traversal escaped stagingDir
+    const QString stagePrefix = stageNorm.endsWith('/') ? stageNorm : (stageNorm + '/');
+    if (!resolved.startsWith(stagePrefix, Qt::CaseInsensitive)) {
+        return QString();
+    }
+
+    const DWORD attrs = GetFileAttributesW(toWinLongPath(resolved).c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES ||
+        (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+        (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        return QString();
+    }
+
+    return resolved;
+}
+
+// Atomically moves stagedFile into outputDir without EVER overwriting an existing file/directory.
+// Appends " (1)", " (2)", ... on collision. Returns false on non-collision failure (e.g. ACL/disk).
+bool moveStagedFileNoOverwrite(const QString &stagedFile, const QString &outputDir, QString *movedToPath) {
+    const QFileInfo fi(stagedFile);
+    const QString stem = fi.completeBaseName();
+    const QString suffix = fi.suffix();
+    const QString extWithDot = suffix.isEmpty() ? QString() : (QLatin1Char('.') + suffix);
+    const std::wstring wSrc = toWinLongPath(stagedFile);
+
+    for (int n = 0; n < 10000; ++n) {
+        const QString candName = (n == 0)
+            ? (stem + extWithDot)
+            : QStringLiteral("%1 (%2)%3").arg(stem).arg(n).arg(extWithDot);
+        const QString candPath = cleanAbsolutePath(QDir(outputDir).filePath(candName));
+        const std::wstring wDst = toWinLongPath(candPath);
+
+        for (int retry = 0; retry < 10; ++retry) {
+            // MOVEFILE_COPY_ALLOWED WITHOUT MOVEFILE_REPLACE_EXISTING:
+            // instant atomic metadata rename on same volume, never overwrites existing destination.
+            if (MoveFileExW(wSrc.c_str(), wDst.c_str(), MOVEFILE_COPY_ALLOWED)) {
+                if (movedToPath) {
+                    *movedToPath = candPath;
+                }
+                return true;
+            }
+            const DWORD err = GetLastError();
+            if (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS) {
+                break; // Try next suffix (n + 1)
+            }
+            // Existing directory or hidden/read-only file with identical name can return ERROR_ACCESS_DENIED.
+            const DWORD dstAttrs = GetFileAttributesW(wDst.c_str());
+            if (dstAttrs != INVALID_FILE_ATTRIBUTES) {
+                break; // Destination exists -> try next suffix (n + 1)
+            }
+            if (err == ERROR_SHARING_VIOLATION) {
+                // Source file briefly held by antivirus scan right after yt-dlp/ffmpeg closed it
+                QThread::msleep(100);
+                continue;
+            }
+            // Genuine failure (e.g. ERROR_ACCESS_DENIED on unwritable outputDir, disk error, etc.)
+            return false;
+        }
+    }
+    return false;
 }
 
 static const QString kMissingJsRuntimeHint = QStringLiteral(
     "Не найден Node.js или Deno: часть видео с YouTube может не скачаться (ошибка 403). "
     "Установите Node.js с nodejs.org и перезапустите программу.");
 
+} // namespace
+
 ProcessRunner::ProcessRunner(QObject *parent)
-    : QObject(parent), m_process(new QProcess(this)), m_jobObject(nullptr), m_isPaused(false), m_isCancelled(false), m_isThumbnailMode(false), m_isPlaylist(false), m_jsRuntimeHintEmitted(false), m_hasJsRuntimeForSession(false), m_sawYoutubeSession(false), m_sawHttp403(false)
+    : QObject(parent),
+      m_process(new QProcess(this)),
+      m_jobObject(nullptr),
+      m_stagingLockHandle(nullptr),
+      m_doneReadOffset(0),
+      m_promotedCount(0),
+      m_anyMoveFailed(false),
+      m_sessionFinalized(true),
+      m_isPaused(false),
+      m_isCancelled(false),
+      m_isThumbnailMode(false),
+      m_isAudioMode(false),
+      m_isPlaylist(false),
+      m_jsRuntimeHintEmitted(false),
+      m_hasJsRuntimeForSession(false),
+      m_sawYoutubeSession(false),
+      m_sawHttp403(false)
 {
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
 
     connect(m_process, &QProcess::readyReadStandardOutput, this, &ProcessRunner::onReadyReadStandardOutput);
     connect(m_process, &QProcess::readyReadStandardError, this, &ProcessRunner::onReadyReadStandardError);
     connect(m_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &ProcessRunner::onProcessFinished);
+    connect(m_process, &QProcess::errorOccurred, this, &ProcessRunner::onProcessErrorOccurred);
 }
 
 ProcessRunner::~ProcessRunner() {
     if (m_process && m_process->state() != QProcess::NotRunning) {
         cancel();
     }
+    releaseStagingLock();
     if (m_jobObject) {
         CloseHandle((HANDLE)m_jobObject);
         m_jobObject = nullptr;
@@ -226,23 +753,148 @@ qint64 ProcessRunner::processId() const {
     return m_process ? m_process->processId() : 0;
 }
 
-void ProcessRunner::startDownload(const QStringList &args, const QString &outputDir) {
+void ProcessRunner::releaseStagingLock() {
+    if (m_stagingLockHandle) {
+        CloseHandle(static_cast<HANDLE>(m_stagingLockHandle));
+        m_stagingLockHandle = nullptr;
+    }
+}
+
+int ProcessRunner::sweepStaleStagingDirs(const QString &outputDir,
+                                         const QString &excludePrefix,
+                                         qint64 maxAgeSeconds) {
+    if (outputDir.trimmed().isEmpty()) {
+        return 0;
+    }
+    const QString cleanOut = cleanAbsolutePath(outputDir);
+    const std::wstring pattern = toWinLongPath(cleanOut) + L"\\*";
+    WIN32_FIND_DATAW ffd;
+    HANDLE hFind = FindFirstFileW(pattern.c_str(), &ffd);
+    if (hFind == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+
+    const quint64 nowTicks = currentFileTimeUint64();
+    const quint64 ttlTicks = (maxAgeSeconds > 0)
+        ? (static_cast<quint64>(maxAgeSeconds) * 10000000ULL)
+        : 0ULL;
+    int removedCount = 0;
+
+    do {
+        if (wcscmp(ffd.cFileName, L".") == 0 || wcscmp(ffd.cFileName, L"..") == 0) {
+            continue;
+        }
+        const bool isDir = (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        const bool isReparse = (ffd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        if (!isDir || isReparse) {
+            continue;
+        }
+
+        const QString entryName = QString::fromWCharArray(ffd.cFileName);
+        if (!isValidStagingDirName(entryName)) {
+            continue;
+        }
+        if (!excludePrefix.isEmpty() &&
+            (entryName.compare(excludePrefix, Qt::CaseInsensitive) == 0 ||
+             entryName.startsWith(excludePrefix + QLatin1Char('_'), Qt::CaseInsensitive))) {
+            continue;
+        }
+
+        const QString candDir = cleanOut + QLatin1Char('/') + entryName;
+        const QString lockPath = candDir + QLatin1Char('/') + kLockFileName;
+
+        // Mandatory safety invariant: NEVER touch a folder without our regular non-reparse .uml.lock file.
+        const DWORD lockAttrs = GetFileAttributesW(toWinLongPath(lockPath).c_str());
+        if (lockAttrs == INVALID_FILE_ATTRIBUTES ||
+            (lockAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+            (lockAttrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            continue;
+        }
+
+        // Try exclusive lock: fails if another app instance is actively using this staging folder.
+        HANDLE hLock = CreateFileW(
+            toWinLongPath(lockPath).c_str(),
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        if (hLock == INVALID_HANDLE_VALUE) {
+            continue;
+        }
+
+        quint64 newestWrite = 0;
+        FILETIME lockWriteTime = {};
+        if (GetFileTime(hLock, nullptr, nullptr, &lockWriteTime)) {
+            newestWrite = fileTimeToUint64(lockWriteTime);
+        }
+
+        // Also inspect direct non-reparse files inside candDir so recent partial writes refresh activity.
+        WIN32_FIND_DATAW subFfd;
+        HANDLE hSub = FindFirstFileW((toWinLongPath(candDir) + L"\\*").c_str(), &subFfd);
+        if (hSub != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(subFfd.cFileName, L".") == 0 || wcscmp(subFfd.cFileName, L"..") == 0) {
+                    continue;
+                }
+                if ((subFfd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                    continue;
+                }
+                const quint64 ft = fileTimeToUint64(subFfd.ftLastWriteTime);
+                if (ft > newestWrite) {
+                    newestWrite = ft;
+                }
+            } while (FindNextFileW(hSub, &subFfd));
+            FindClose(hSub);
+        }
+
+        CloseHandle(hLock);
+
+        const bool isStale = (newestWrite > 0 && nowTicks >= newestWrite && (nowTicks - newestWrite) >= ttlTicks);
+        if (isStale) {
+            if (removeStagingDirectorySafe(candDir, cleanOut, true)) {
+                ++removedCount;
+            }
+        }
+    } while (FindNextFileW(hFind, &ffd));
+
+    FindClose(hFind);
+    return removedCount;
+}
+
+void ProcessRunner::emitErrorAndFinish(const QString &message, int exitCode) {
+    emit logOutputEmitted(message);
+    ParsedProgress errProg;
+    errProg.type = ProgressType::Error;
+    errProg.isError = true;
+    errProg.statusMessage = message;
+    emit progressUpdated(errProg);
+    emit finished(false, exitCode);
+}
+
+void ProcessRunner::startDownload(const QStringList &args, const QString &outputDir, const QString &jobKey) {
     if (isRunning()) return;
 
-    m_outputDir = outputDir;
+    releaseStagingLock();
+    m_outputDir = outputDir.trimmed().isEmpty() ? QString() : cleanAbsolutePath(outputDir);
+    m_stagingDir.clear();
+    m_effectiveStagingDir.clear();
+    m_doneManifestPath.clear();
+    m_archiveFilePath.clear();
+    m_doneReadOffset = 0;
+    m_promotedCount = 0;
+    m_anyMoveFailed = false;
+    m_sessionFinalized = false;
+    m_failedMovePaths.clear();
+    m_promotedSourceKeys.clear();
     m_createdFiles.clear();
-    // Files present before yt-dlp starts are never deleted, even if yt-dlp later names one of them
-    // (e.g. "has already been downloaded" followed by "Adding thumbnail to").
-    m_preexistingFiles.clear();
-    if (!outputDir.isEmpty()) {
-        const QFileInfoList existing = QDir(outputDir).entryInfoList(QDir::Files | QDir::Hidden | QDir::System);
-        for (const QFileInfo &fi : existing) {
-            m_preexistingFiles.insert(pathKey(fi.absoluteFilePath()));
-        }
-    }
+
     m_isPaused = false;
     m_isCancelled = false;
-    m_isThumbnailMode = args.contains("--skip-download");
+    m_isThumbnailMode = args.contains(QStringLiteral("--skip-download"));
+    m_isAudioMode = !m_isThumbnailMode &&
+                    (args.contains(QStringLiteral("-x")) || args.contains(QStringLiteral("--audio-format")));
     m_isPlaylist = false;
     m_jsRuntimeHintEmitted = false;
     m_hasJsRuntimeForSession = args.contains(QStringLiteral("--js-runtimes")) || CommandBuilder::hasDetectedJsRuntime();
@@ -255,15 +907,12 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
         }
     }
     m_sawHttp403 = false;
-    m_currentPlaylistItemFiles.clear();
     m_aggregator.reset();
-
-    bool isAudioOnly = args.contains("-x") || args.contains("--audio-format");
-    m_aggregator.setAudioOnly(isAudioOnly);
+    m_aggregator.setAudioOnly(m_isAudioMode);
 
     // Extract crop range directly from command arguments
     for (int i = 0; i < args.size(); ++i) {
-        if (args[i] == "--download-sections" && i + 1 < args.size()) {
+        if (args[i] == QStringLiteral("--download-sections") && i + 1 < args.size()) {
             QString spec = args[i + 1];
             static QRegularExpression rxSec(R"(\*(\S+)-(\S+))");
             QRegularExpressionMatch m = rxSec.match(spec);
@@ -280,7 +929,165 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     m_stdoutBuffer.clear();
     m_stderrBuffer.clear();
 
-    if (args.isEmpty()) return;
+    if (args.isEmpty()) {
+        m_sessionFinalized = true;
+        return;
+    }
+
+    // Acquire per-job isolated staging folder inside m_outputDir
+    QStringList arguments = args.mid(1);
+    if (!m_outputDir.isEmpty()) {
+        if (!QDir().mkpath(m_outputDir)) {
+            m_sessionFinalized = true;
+            emitErrorAndFinish(QStringLiteral("❌  Не удалось создать папку сохранения: %1").arg(QDir::toNativeSeparators(m_outputDir)), 1);
+            return;
+        }
+
+        static const QRegularExpression rxValidKey(QStringLiteral(R"(^[0-9a-f]{12}$)"));
+        const QString jobHash = rxValidKey.match(jobKey).hasMatch()
+            ? jobKey
+            : deriveJobHashFromArgs(args, m_outputDir);
+        const QString basePrefix = QStringLiteral(".uml_") + jobHash;
+
+        // Sweep abandoned staging dirs older than 7 days (never touching active locks or dirs without .uml.lock)
+        sweepStaleStagingDirs(m_outputDir, basePrefix, kStaleStagingTtlSeconds);
+
+        // Pass 1: try reusing an existing unlocked staging folder belonging to this exact job (resume after error)
+        HANDLE acquiredLock = INVALID_HANDLE_VALUE;
+        QString acquiredDir;
+        for (int slot = 0; slot < 100; ++slot) {
+            const QString candName = (slot == 0) ? basePrefix : QStringLiteral("%1_%2").arg(basePrefix).arg(slot);
+            const QString candDir = cleanAbsolutePath(QDir(m_outputDir).filePath(candName));
+            const DWORD attrs = GetFileAttributesW(toWinLongPath(candDir).c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES) {
+                continue;
+            }
+            if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                continue;
+            }
+            const QString lockPath = candDir + QLatin1Char('/') + kLockFileName;
+            const DWORD lockAttrs = GetFileAttributesW(toWinLongPath(lockPath).c_str());
+            if (lockAttrs == INVALID_FILE_ATTRIBUTES ||
+                (lockAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+                (lockAttrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                continue;
+            }
+            HANDLE h = CreateFileW(
+                toWinLongPath(lockPath).c_str(),
+                GENERIC_READ | GENERIC_WRITE,
+                0, // exclusive lock across processes
+                nullptr, // non-inheritable by yt-dlp/ffmpeg child processes
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                touchHandleMtimeNow(h);
+                acquiredLock = h;
+                acquiredDir = candDir;
+                break;
+            }
+        }
+
+        // Pass 2: allocate a brand-new staging slot (handles first run and concurrent app instances)
+        if (acquiredLock == INVALID_HANDLE_VALUE) {
+            for (int slot = 0; slot < 100; ++slot) {
+                const QString candName = (slot == 0) ? basePrefix : QStringLiteral("%1_%2").arg(basePrefix).arg(slot);
+                const QString candDir = cleanAbsolutePath(QDir(m_outputDir).filePath(candName));
+                if (GetFileAttributesW(toWinLongPath(candDir).c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    continue;
+                }
+                if (!CreateDirectoryW(toWinLongPath(candDir).c_str(), nullptr)) {
+                    const DWORD err = GetLastError();
+                    if (err == ERROR_ALREADY_EXISTS) {
+                        continue; // Lost race with another instance; try next slot
+                    }
+                    break; // Unwritable outputDir or OS error
+                }
+                const QString lockPath = candDir + QLatin1Char('/') + kLockFileName;
+                HANDLE h = CreateFileW(
+                    toWinLongPath(lockPath).c_str(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    nullptr,
+                    CREATE_NEW,
+                    FILE_ATTRIBUTE_NORMAL,
+                    nullptr);
+                if (h != INVALID_HANDLE_VALUE) {
+                    acquiredLock = h;
+                    acquiredDir = candDir;
+                    break;
+                }
+                RemoveDirectoryW(toWinLongPath(candDir).c_str());
+            }
+        }
+
+        if (acquiredLock == INVALID_HANDLE_VALUE || acquiredDir.isEmpty()) {
+            m_sessionFinalized = true;
+            emitErrorAndFinish(QStringLiteral("❌  Не удалось создать временную папку загрузки в: %1").arg(QDir::toNativeSeparators(m_outputDir)), 1);
+            return;
+        }
+
+        m_stagingDir = acquiredDir;
+        m_stagingLockHandle = acquiredLock;
+        m_effectiveStagingDir = resolveShortPathIfLong(m_stagingDir);
+        m_doneManifestPath = m_stagingDir + QLatin1Char('/') + kDoneFileName;
+        m_archiveFilePath = m_stagingDir + QLatin1Char('/') + kArchiveFileName;
+
+        // Guard MAX_PATH ceiling for non-longPathAware ffmpeg.exe when 8.3 short paths are unavailable
+        if (m_effectiveStagingDir.length() > 235) {
+            releaseStagingLock();
+            if (!hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
+                removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
+            }
+            m_sessionFinalized = true;
+            emitErrorAndFinish(
+                QStringLiteral("❌  Слишком длинный путь к папке сохранения (ограничение Windows MAX_PATH) — выберите папку ближе к корню диска"),
+                1);
+            return;
+        }
+
+        // Handle any leftover .uml.done from an earlier run in this reused staging folder:
+        // promote any previously unmoved finished files; otherwise clear stale manifest lines.
+        promotePendingDoneEntries();
+
+        // Rewrite -o into a relative template under -P <effectiveStagingDir> so yt-dlp places all
+        // outputs, thumbnails, intermediates, and postprocessor temps strictly inside staging.
+        const int oIdx = arguments.indexOf(QStringLiteral("-o"));
+        if (oIdx >= 0 && oIdx + 1 < arguments.size()) {
+            const QString rawOut = QDir::cleanPath(QDir::fromNativeSeparators(arguments[oIdx + 1]));
+            const QString outPrefix = m_outputDir.endsWith('/') ? m_outputDir : (m_outputDir + '/');
+            if (rawOut.startsWith(outPrefix, Qt::CaseInsensitive)) {
+                arguments[oIdx + 1] = QDir::toNativeSeparators(rawOut.mid(outPrefix.length()));
+            }
+        }
+
+        const QString effDonePath = QDir::toNativeSeparators(QDir(m_effectiveStagingDir).filePath(kDoneFileName));
+        const QString effArchivePath = QDir::toNativeSeparators(QDir(m_effectiveStagingDir).filePath(kArchiveFileName));
+        const QString printSpec = m_isThumbnailMode
+            ? QStringLiteral("after_video:%(extractor)s %(id)s\t%(thumbnails.:.filepath)j")
+            : QStringLiteral("after_move:filepath");
+
+        const QStringList injected = {
+            QStringLiteral("-P"), m_effectiveStagingDir,
+            QStringLiteral("--print-to-file"), printSpec, effDonePath,
+            QStringLiteral("--download-archive"), effArchivePath
+        };
+
+        int insertPos = arguments.size();
+        if (oIdx >= 0) {
+            insertPos = oIdx;
+        } else if (!arguments.isEmpty() &&
+                   (arguments.last().startsWith(QStringLiteral("http://"), Qt::CaseInsensitive) ||
+                    arguments.last().startsWith(QStringLiteral("https://"), Qt::CaseInsensitive))) {
+            insertPos = arguments.size() - 1;
+        }
+
+        for (int i = 0; i < injected.size(); ++i) {
+            arguments.insert(insertPos + i, injected[i]);
+        }
+
+        m_process->setWorkingDirectory(m_effectiveStagingDir);
+    }
 
     if (m_jobObject) {
         CloseHandle((HANDLE)m_jobObject);
@@ -295,20 +1102,7 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
         m_jobObject = hJob;
     }
 
-    int oIndex = args.indexOf("-o");
-    if (oIndex >= 0 && oIndex + 1 < args.size()) {
-        QString tmpl = args[oIndex + 1];
-        if (!tmpl.contains("%(")) {
-            // Only register an exact output template when the target does not already exist on
-            // disk; a pre-existing user file must survive if the download is cancelled.
-            if (!QFileInfo::exists(tmpl)) {
-                registerSessionFile(tmpl);
-            }
-        }
-    }
-
     QString program = args.first();
-    QStringList arguments = args.mid(1);
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert("PYTHONIOENCODING", "utf-8");
@@ -320,13 +1114,58 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     // Immediately close stdin so non-interactive subprocesses (ffmpeg) never wait for stdin
     m_process->closeWriteChannel();
 
-    if (m_jobObject && m_process->waitForStarted(1000)) {
-        HANDLE hProcess = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, static_cast<DWORD>(m_process->processId()));
-        if (hProcess) {
-            AssignProcessToJobObject((HANDLE)m_jobObject, hProcess);
-            CloseHandle(hProcess);
+    if (m_process->waitForStarted(1000)) {
+        if (m_jobObject) {
+            HANDLE hProcess = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, static_cast<DWORD>(m_process->processId()));
+            if (hProcess) {
+                AssignProcessToJobObject((HANDLE)m_jobObject, hProcess);
+                CloseHandle(hProcess);
+            }
+        }
+    } else if (m_process->state() == QProcess::NotRunning && !m_sessionFinalized) {
+        // Process failed to start (e.g. missing yt-dlp.exe): release lock and remove empty staging dir
+        releaseStagingLock();
+        if (!m_stagingDir.isEmpty() && !hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
+            removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
+        }
+        m_sessionFinalized = true;
+    }
+}
+
+void ProcessRunner::promotePendingDoneEntries() {
+    if (m_doneManifestPath.isEmpty()) return;
+    QByteArray existing;
+    if (!readFileSliceWin32(m_doneManifestPath, 0, existing)) {
+        return;
+    }
+    const QString text = QString::fromUtf8(existing);
+    const QStringList lines = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    QStringList stillUnmoved;
+    for (const QString &line : lines) {
+        const DoneLineParsed parsed = parseDoneLine(line);
+        for (const QString &rawPath : parsed.filePaths) {
+            const QString staged = resolveReportedStagedFile(rawPath, m_stagingDir, m_effectiveStagingDir);
+            if (staged.isEmpty()) continue;
+            QString movedTo;
+            if (moveStagedFileNoOverwrite(staged, m_outputDir, &movedTo)) {
+                m_promotedSourceKeys.insert(pathKey(staged));
+                ++m_promotedCount;
+                if (m_isThumbnailMode && !parsed.archiveKey.isEmpty()) {
+                    appendUtf8LineWin32(m_archiveFilePath, parsed.archiveKey);
+                }
+            } else {
+                stillUnmoved.append(staged);
+            }
         }
     }
+    if (stillUnmoved.isEmpty()) {
+        deleteFileWithRetryWin32(m_doneManifestPath);
+    } else {
+        writeUtf8LinesWin32(m_doneManifestPath, stillUnmoved);
+        m_anyMoveFailed = true;
+        m_failedMovePaths.append(stillUnmoved);
+    }
+    m_doneReadOffset = 0;
 }
 
 bool ProcessRunner::pause() {
@@ -393,12 +1232,8 @@ void ProcessRunner::cancel() {
 
     QThread::msleep(150);
 
-    // Make sure every line yt-dlp printed was parsed before deciding what to delete
-    collectPendingOutput();
-    cleanupTempFiles();
-
-    m_isPaused = false;
-    emit pauseStateChanged(false);
+    // Finalize once if onProcessFinished did not already fire synchronously during waitForFinished.
+    finalizeSession(-1, QProcess::CrashExit);
 }
 
 void ProcessRunner::collectPendingOutput() {
@@ -413,88 +1248,104 @@ void ProcessRunner::collectPendingOutput() {
 }
 
 void ProcessRunner::registerSessionFile(const QString &path) {
-    if (path.isEmpty()) return;
-
-    const QString absPath = normalizeReportedPath(path);
-    // Whatever yt-dlp reports outside the output directory was not created by this download
-    if (!isPathInsideDir(absPath, m_outputDir)) return;
-
-    m_createdFiles.insert(absPath);
-    m_currentPlaylistItemFiles.insert(absPath);
+    if (path.isEmpty() || m_stagingDir.isEmpty()) return;
+    const QString resolved = resolveReportedStagedFile(path, m_stagingDir, m_effectiveStagingDir);
+    if (!resolved.isEmpty()) {
+        m_createdFiles.insert(resolved);
+        return;
+    }
+    // Also record normalized path inside m_stagingDir even if not yet created on disk (e.g. Destination before write)
+    QString norm = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (!QFileInfo(norm).isAbsolute()) {
+        norm = cleanAbsolutePath(QDir(m_stagingDir).filePath(norm));
+    }
+    const QString stagePrefix = m_stagingDir.endsWith('/') ? m_stagingDir : (m_stagingDir + '/');
+    const QString effNorm = cleanAbsolutePath(m_effectiveStagingDir);
+    const QString effPrefix = effNorm.endsWith('/') ? effNorm : (effNorm + '/');
+    if (norm.startsWith(stagePrefix, Qt::CaseInsensitive)) {
+        m_createdFiles.insert(norm);
+    } else if (!effNorm.isEmpty() && norm.startsWith(effPrefix, Qt::CaseInsensitive)) {
+        m_createdFiles.insert(cleanAbsolutePath(QDir(m_stagingDir).filePath(norm.mid(effPrefix.length()))));
+    }
 }
 
-bool ProcessRunner::isPreexistingFile(const QString &path) const {
-    return m_preexistingFiles.contains(pathKey(path));
-}
+void ProcessRunner::processReportedFinishedFiles(bool isFinalFlush) {
+    if (m_doneManifestPath.isEmpty() || m_stagingDir.isEmpty() || m_outputDir.isEmpty()) {
+        return;
+    }
 
-void ProcessRunner::deleteSessionFiles(const QSet<QString> &paths) {
-    for (const QString &filePath : paths) {
-        // NEVER delete preview files explicitly downloaded by the user (_preview)
-        if (QFileInfo(filePath).fileName().contains("_preview", Qt::CaseInsensitive)) {
-            continue;
-        }
-        if (isPreexistingFile(filePath)) {
-            continue;
-        }
-        if (!QFile::exists(filePath)) {
-            continue;
-        }
+    QByteArray chunk;
+    if (!readFileSliceWin32(m_doneManifestPath, m_doneReadOffset, chunk) || chunk.isEmpty()) {
+        return;
+    }
 
-        if (tryRemoveFileWithRetry(filePath)) {
-            emit logOutputEmitted(QString("🗑  Удален временный файл: %1").arg(QFileInfo(filePath).fileName()));
-        } else {
-            emit logOutputEmitted(QString("⚠  Не удалось удалить заблокированный файл: %1").arg(QFileInfo(filePath).fileName()));
+    int usableLen = chunk.size();
+    if (!isFinalFlush) {
+        const int lastNl = chunk.lastIndexOf('\n');
+        if (lastNl < 0) {
+            return; // Wait for newline-terminated record
+        }
+        usableLen = lastNl + 1;
+    }
+
+    const QByteArray slice = chunk.left(usableLen);
+    m_doneReadOffset += usableLen;
+
+    const QString text = QString::fromUtf8(slice);
+    const QStringList lines = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        const DoneLineParsed parsed = parseDoneLine(line);
+        for (const QString &rawPath : parsed.filePaths) {
+            const QString stagedFile = resolveReportedStagedFile(rawPath, m_stagingDir, m_effectiveStagingDir);
+            if (stagedFile.isEmpty()) {
+                continue;
+            }
+            const QString srcKey = pathKey(stagedFile);
+            if (m_promotedSourceKeys.contains(srcKey)) {
+                continue;
+            }
+            QString movedTo;
+            if (moveStagedFileNoOverwrite(stagedFile, m_outputDir, &movedTo)) {
+                m_promotedSourceKeys.insert(srcKey);
+                ++m_promotedCount;
+                if (m_isThumbnailMode && !parsed.archiveKey.isEmpty()) {
+                    appendUtf8LineWin32(m_archiveFilePath, parsed.archiveKey);
+                }
+            } else {
+                m_anyMoveFailed = true;
+                if (!m_failedMovePaths.contains(stagedFile, Qt::CaseInsensitive)) {
+                    m_failedMovePaths.append(stagedFile);
+                }
+            }
         }
     }
 }
 
-void ProcessRunner::cleanupAudioCoverTempFiles() {
-    // Delete only standalone image files yt-dlp reported in this session (thumbnail/cover
-    // leftovers of audio and video downloads). Files it never reported are never touched.
-    QSet<QString> images;
-    for (const QString &reportedPath : m_createdFiles) {
-        if (isStandaloneImage(reportedPath)) {
-            images.insert(reportedPath);
-        }
-    }
-    deleteSessionFiles(images);
-}
+void ProcessRunner::cleanupStagingOnError() {
+    if (m_stagingDir.isEmpty()) return;
 
-// yt-dlp exited with an error (not user cancel). Keep complete outputs and download resume/reuse
-// state (*.part, *.ytdl, *.part-Frag*, and intermediate *.fNNN streams) so a retry does not lose
-// multi-GB VOD progress. Remove only post-processor temporaries (*.temp.<ext>,
-// *.keyframes.temp.<ext>) and standalone thumbnail/cover images (never in thumbnail/preview mode).
-void ProcessRunner::cleanupFailedSessionFiles() {
-    if (m_outputDir.isEmpty()) return;
-
-    QSet<QString> filesToDelete;
+    // Inside staging ONLY: remove post-processor temporaries (*.temp.<ext>, *.keyframes.temp.<ext>)
+    // and standalone cover images (never in Thumbnail mode), keeping .part/.ytdl/.part-Frag*/.fNNN
+    // and .uml.archive so a retry of the same job resumes cleanly.
+    QSet<QString> toDelete;
     for (const QString &reportedPath : m_createdFiles) {
         for (const QString &sibling : postProcessorTempSiblings(reportedPath)) {
-            filesToDelete.insert(sibling);
+            const QString safeSibling = resolveReportedStagedFile(sibling, m_stagingDir, m_effectiveStagingDir);
+            if (!safeSibling.isEmpty()) {
+                toDelete.insert(safeSibling);
+            }
         }
         if (!m_isThumbnailMode && isStandaloneImage(reportedPath)) {
-            filesToDelete.insert(reportedPath);
-        }
-    }
-    deleteSessionFiles(filesToDelete);
-}
-
-void ProcessRunner::cleanupTempFiles() {
-    if (m_outputDir.isEmpty()) return;
-
-    // Only files yt-dlp itself reported may be removed. For a playlist that is the item being
-    // downloaded (finished items are kept), otherwise everything reported in this session.
-    const QSet<QString> reported = m_isPlaylist ? m_currentPlaylistItemFiles : m_createdFiles;
-
-    QSet<QString> filesToDelete;
-    for (const QString &reportedPath : reported) {
-        filesToDelete.insert(reportedPath);
-        for (const QString &sibling : knownTempSiblings(reportedPath)) {
-            filesToDelete.insert(sibling);
+            const QString safeImg = resolveReportedStagedFile(reportedPath, m_stagingDir, m_effectiveStagingDir);
+            if (!safeImg.isEmpty()) {
+                toDelete.insert(safeImg);
+            }
         }
     }
 
-    deleteSessionFiles(filesToDelete);
+    for (const QString &path : toDelete) {
+        deleteFileWithRetryWin32(path);
+    }
 }
 
 void ProcessRunner::onReadyReadStandardOutput() {
@@ -519,14 +1370,22 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
 
         if (line.isEmpty()) continue;
 
+        // Intercept yt-dlp's internal --print-to-file announcement for .uml.done:
+        // promote the newly finished item immediately and keep internal bookkeeping out of UI/progress.
+        if (!m_doneManifestPath.isEmpty() &&
+            line.contains(kDoneFileName, Qt::CaseInsensitive) &&
+            line.contains(QStringLiteral("Writing"), Qt::CaseInsensitive)) {
+            processReportedFinishedFiles(false);
+            continue;
+        }
+
         static QRegularExpression rxPlayItem(R"(\[download\]\s+Downloading\s+(?:video|item|file)\s+(\d+)\s+of\s+(\d+))", QRegularExpression::CaseInsensitiveOption);
         QRegularExpressionMatch playMatch = rxPlayItem.match(line);
         if (playMatch.hasMatch()) {
             m_isPlaylist = true;
-            m_currentPlaylistItemFiles.clear();
+            processReportedFinishedFiles(false);
         }
 
-        // Remember every file yt-dlp reports for this session - cleanup may delete nothing else
         for (const QString &reportedPath : reportedFilePaths(line)) {
             registerSessionFile(reportedPath);
         }
@@ -561,35 +1420,105 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
 }
 
 void ProcessRunner::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
-    // Read and parse everything yt-dlp wrote before it exited, so cleanup knows every reported file
-    collectPendingOutput();
+    finalizeSession(exitCode, exitStatus);
+}
 
-    bool wasCancelled = m_isCancelled;
+void ProcessRunner::onProcessErrorOccurred(QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart && !m_sessionFinalized) {
+        releaseStagingLock();
+        if (!m_stagingDir.isEmpty() && !hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
+            removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
+        }
+        m_sessionFinalized = true;
+    }
+}
+
+void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatus) {
+    if (m_sessionFinalized) {
+        return;
+    }
+    m_sessionFinalized = true;
+
+    // Drain any remaining stdout/stderr and promote any finished results recorded in .uml.done
+    collectPendingOutput();
+    processReportedFinishedFiles(true);
+
+    const bool wasCancelled = m_isCancelled;
     m_isPaused = false;
     emit pauseStateChanged(false);
 
+    // 1. Mandatory Rule #1: NEVER delete staging if any finished result failed to move.
+    if (m_anyMoveFailed) {
+        if (!m_doneManifestPath.isEmpty()) {
+            writeUtf8LinesWin32(m_doneManifestPath, m_failedMovePaths);
+        }
+        releaseStagingLock();
+        const QString nativeStaging = QDir::toNativeSeparators(m_stagingDir);
+        const QString msg = QStringLiteral(
+            "❌  Не удалось переместить готовый файл в папку сохранения. Готовые файлы сохранены в: %1")
+            .arg(nativeStaging);
+        emitErrorAndFinish(msg, (exitCode > 0) ? exitCode : 1);
+        return;
+    }
+
+    // 2. User cancel: already-finished playlist items were moved above; delete ONLY this staging folder.
     if (wasCancelled) {
-        cleanupTempFiles();
-        if (!m_isThumbnailMode) {
-            cleanupAudioCoverTempFiles();
+        releaseStagingLock();
+        if (!m_stagingDir.isEmpty()) {
+            if (!removeStagingDirectorySafe(m_stagingDir, m_outputDir, true)) {
+                emit logOutputEmitted(QStringLiteral("⚠  Не удалось полностью удалить временную папку: %1")
+                                          .arg(QDir::toNativeSeparators(m_stagingDir)));
+            }
         }
         emit finished(false, -1);
-    } else {
-        bool success = (exitStatus == QProcess::NormalExit && exitCode == 0);
-        if (success) {
-            if (!m_isThumbnailMode) {
-                // Clean up standalone image cover files created during audio/video downloads
-                cleanupAudioCoverTempFiles();
-            }
-        } else {
-            cleanupFailedSessionFiles();
-            if (!m_jsRuntimeHintEmitted && m_sawYoutubeSession && m_sawHttp403 && !m_hasJsRuntimeForSession) {
-                m_jsRuntimeHintEmitted = true;
-                emit logOutputEmitted(kMissingJsRuntimeHint);
-            }
-        }
-        emit finished(success, exitCode);
+        return;
     }
+
+    // 3. Process exited normally with exitCode == 0.
+    if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+        // Mandatory Rule #2: exit code 0 with zero finished results is NOT success.
+        if (!m_outputDir.isEmpty() && m_promotedCount == 0) {
+            cleanupStagingOnError();
+            if (!m_doneManifestPath.isEmpty()) {
+                deleteFileWithRetryWin32(m_doneManifestPath);
+            }
+            releaseStagingLock();
+            QString msg = QStringLiteral("❌  Ошибка загрузки: готовый файл не был создан");
+            if (!m_stagingDir.isEmpty()) {
+                if (hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
+                    msg = QStringLiteral("❌  Ошибка загрузки: готовый файл не был перемещён. Файлы остались в: %1")
+                              .arg(QDir::toNativeSeparators(m_stagingDir));
+                } else {
+                    removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
+                }
+            }
+            emitErrorAndFinish(msg, 1);
+            return;
+        }
+
+        // Every finished result was moved successfully: remove staging folder and report success.
+        releaseStagingLock();
+        if (!m_stagingDir.isEmpty()) {
+            removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
+        }
+        emit finished(true, 0);
+        return;
+    }
+
+    // 4. Non-cancel error exit: clean non-resumable temps/covers inside staging, keep staging if resumable.
+    cleanupStagingOnError();
+    if (!m_doneManifestPath.isEmpty()) {
+        deleteFileWithRetryWin32(m_doneManifestPath);
+    }
+    releaseStagingLock();
+    if (!m_stagingDir.isEmpty() && !hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
+        removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
+    }
+    if (!m_jsRuntimeHintEmitted && m_sawYoutubeSession && m_sawHttp403 && !m_hasJsRuntimeForSession) {
+        m_jsRuntimeHintEmitted = true;
+        emit logOutputEmitted(kMissingJsRuntimeHint);
+    }
+    emit finished(false, (exitCode != 0) ? exitCode : 1);
 }
 
 void ProcessRunner::suspendProcessTree(unsigned long pid) {

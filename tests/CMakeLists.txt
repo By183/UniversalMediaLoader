@@ -29,6 +29,14 @@ set_tests_properties(CleanupSafety PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestH1FileSafety test_h1_file_safety.cpp)
+target_link_libraries(TestH1FileSafety PRIVATE UmlCore)
+add_dependencies(TestH1FileSafety FakeYtDlp)
+add_test(NAME H1FileSafety COMMAND TestH1FileSafety $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(H1FileSafety PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 add_executable(TestProgressPassthrough test_progress_passthrough.cpp)
 target_link_libraries(TestProgressPassthrough PRIVATE UmlCore)
 add_dependencies(TestProgressPassthrough FakeYtDlp)
@@ -187,6 +195,7 @@ endif()
 if(MSVC)
     target_compile_options(FakeYtDlp PRIVATE /utf-8)
     target_compile_options(TestCleanupSafety PRIVATE /utf-8)
+    target_compile_options(TestH1FileSafety PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
     target_compile_options(TestProgressMonotonicity PRIVATE /utf-8)
     target_compile_options(TestProgressFixtures PRIVATE /utf-8)

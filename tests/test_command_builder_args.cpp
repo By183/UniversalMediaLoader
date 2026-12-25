@@ -475,12 +475,12 @@ void testCropOutputFilenameArgs(const QString &outDir) {
     TEST_ASSERT(nameCropAudio.contains(QStringLiteral("[00-01-00_00-01-30]")),
                 "cropped audio filename must include range suffix: got " + nameCropAudio.toStdString());
 
-    // 4. Explicit custom name must be preserved verbatim (no time-range suffix).
+    // 4. Explicit custom name must preserve name + conditional playlist index (no time-range suffix).
     const QStringList customCrop = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, outDir,
                                                                 QStringLiteral("my_clip"), QStringLiteral("00:05:00"), QStringLiteral("00:05:10"));
     const QString nameCustomCrop = extractFileNamePart(extractOutputArg(customCrop));
-    TEST_ASSERT(nameCustomCrop == QStringLiteral("my_clip.%(ext)s"),
-                "custom filename must be preserved verbatim when cropping: got " + nameCustomCrop.toStdString());
+    TEST_ASSERT(nameCustomCrop == QStringLiteral("my_clip%(playlist_index&_{}|)s.%(ext)s"),
+                "custom filename must preserve name with conditional playlist index when cropping: got " + nameCustomCrop.toStdString());
 }
 
 void testCropPreservesVideoStreamArgs(const QString &outDir) {
@@ -643,7 +643,7 @@ void testMaxQualityAndConditionalHeightTemplate(const QString &outDir) {
                 QStringLiteral("%(title).120s_preview.%(ext)s"),
                 "thumbnail filename template changed unexpectedly");
     TEST_ASSERT(extractFileNamePart(CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Video, outDir, QStringLiteral("my_clip"))) ==
-                QStringLiteral("my_clip.%(ext)s"),
+                QStringLiteral("my_clip%(playlist_index&_{}|)s.%(ext)s"),
                 "custom filename template changed unexpectedly");
 }
 
@@ -737,10 +737,10 @@ void testTitleLengthCapForMaxPath(const QString &outDir) {
                     "unbounded %(title)s must not be used: got " + name.toStdString());
     }
 
-    // 2. Explicit custom filename remains untouched by %(title).120s.
+    // 2. Explicit custom filename remains untouched by %(title).120s and includes conditional playlist index.
     const QStringList customArgs = CommandBuilder::buildCommand(
         url, QStringLiteral("max"), DownloadMode::Video, outDir, QStringLiteral("custom_clip"));
-    TEST_ASSERT(extractFileNamePart(customArgs) == QStringLiteral("custom_clip.%(ext)s"),
+    TEST_ASSERT(extractFileNamePart(customArgs) == QStringLiteral("custom_clip%(playlist_index&_{}|)s.%(ext)s"),
                 "custom filename template must stay unchanged");
 }
 
@@ -779,6 +779,61 @@ void testPostprocessorArgsScopedToMerger(const QString &outDir) {
                 "thumbnail mode must not pass --postprocessor-args");
 }
 
+void testH1SafetyCommandArgs(const QString &outDir) {
+    auto extractFileNamePart = [](const QStringList &args) -> QString {
+        const int idx = args.indexOf(QStringLiteral("-o"));
+        TEST_ASSERT(idx >= 0 && idx + 1 < args.size(), "-o argument missing");
+        const QString fullTemplate = args[idx + 1];
+        const int sep = qMax(fullTemplate.lastIndexOf('\\'), fullTemplate.lastIndexOf('/'));
+        return (sep >= 0) ? fullTemplate.mid(sep + 1) : fullTemplate;
+    };
+
+    const QString url = QStringLiteral("https://example.com/watch?v=h1check");
+
+    // 1. --ignore-config and --no-overwrites present across all 3 modes
+    for (DownloadMode mode : {DownloadMode::Video, DownloadMode::Audio, DownloadMode::Thumbnail}) {
+        const QStringList args = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), mode, outDir);
+        TEST_ASSERT(args.contains(QStringLiteral("--ignore-config")), "--ignore-config missing");
+        TEST_ASSERT(args.contains(QStringLiteral("--no-overwrites")), "--no-overwrites missing");
+    }
+
+    // 2. Literal '%' in custom name must be escaped as '%%' (never expanded as template)
+    TEST_ASSERT(CommandBuilder::escapeOutputTemplateLiteral(QStringLiteral("100% %(title)s %s")) ==
+                QStringLiteral("100%% %%(title)s %%s"),
+                "escapeOutputTemplateLiteral mismatch");
+    const QStringList pctVid = CommandBuilder::buildCommand(
+        url, QStringLiteral("1080p"), DownloadMode::Video, outDir, QStringLiteral("100% hit %(title)s"));
+    TEST_ASSERT(extractFileNamePart(pctVid) ==
+                QStringLiteral("100%% hit %%(title)s%(playlist_index&_{}|)s.%(ext)s"),
+                "unexpected escaped custom video template: " + extractFileNamePart(pctVid).toStdString());
+    const QStringList pctPrev = CommandBuilder::buildCommand(
+        url, QStringLiteral("1080p"), DownloadMode::Thumbnail, outDir, QStringLiteral("50% %(id)s"));
+    TEST_ASSERT(extractFileNamePart(pctPrev) ==
+                QStringLiteral("50%% %%(id)s%(playlist_index&_{}|)s_preview.%(ext)s"),
+                "unexpected escaped custom preview template: " + extractFileNamePart(pctPrev).toStdString());
+
+    // 3. Dynamic MAX_PATH stem budget shrinks cleanly for deep non-existent outputDir paths
+    const QString deepNonExistentDir = QStringLiteral("Z:\\") + QString(170, QLatin1Char('d'));
+    const QStringList deepAuto = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, deepNonExistentDir);
+    const QString deepName = extractFileNamePart(deepAuto);
+    TEST_ASSERT(!deepName.startsWith(QStringLiteral("%(title).120s")),
+                "deep outputDir must shrink %(title).Ns below 120: got " + deepName.toStdString());
+    const int deepCap = CommandBuilder::computeMaxStemLength(deepNonExistentDir, 8, 120);
+    TEST_ASSERT(deepCap >= 8 && deepCap < 60, "unexpected deepCap=" + std::to_string(deepCap));
+    TEST_ASSERT(deepName.startsWith(QStringLiteral("%(title).%1s").arg(deepCap)),
+                "deep auto template must match computeMaxStemLength: got " + deepName.toStdString());
+
+    // 4. computeJobKey determinism & sensitivity to URL, mode, quality, crop range, and custom name
+    const QString kBase = CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00"));
+    const QString kSame = CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral(" clip "), QStringLiteral("1"), QStringLiteral("2"));
+    TEST_ASSERT(kBase.size() == 12 && kBase == kSame, "equivalent job parameters must yield identical 12-hex jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(QStringLiteral("https://example.com/watch?v=other"), QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "URL change must change jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Audio, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "mode change must change jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("720p"), DownloadMode::Video, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "quality change must change jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:03:00")) != kBase, "crop range change must change jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip2"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "customName change must change jobKey");
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -799,6 +854,7 @@ int main(int argc, char *argv[]) {
         testHostBasedPlatformDetection(tempDir.path());
         testTitleLengthCapForMaxPath(tempDir.path());
         testPostprocessorArgsScopedToMerger(tempDir.path());
+        testH1SafetyCommandArgs(tempDir.path());
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));
