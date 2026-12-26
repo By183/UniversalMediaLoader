@@ -33,6 +33,7 @@ public:
     void clearLog();
     void setGuiDownloadingState(bool downloading);
     void setUpdatingEngineState(bool updating);
+    void setCancellingState(bool cancelling);
     void setPausedState(bool isPaused);
     void parseAndSetTimestampFromUrl(const QString &url);
 
@@ -74,6 +75,8 @@ private:
     QPlainTextEdit *m_logEdit;
     bool m_isDownloading;
     bool m_isUpdatingEngine;
+    bool m_isCancelling;
+    QString m_autoFilledStart;
 };
 
 #endif // MAINPANEL_H

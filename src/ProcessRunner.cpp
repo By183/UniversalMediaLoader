@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcessEnvironment>
@@ -13,6 +14,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <string>
+#include <vector>
 
 typedef LONG (NTAPI *pfnNtSuspendProcess)(HANDLE ProcessHandle);
 typedef LONG (NTAPI *pfnNtResumeProcess)(HANDLE ProcessHandle);
@@ -192,14 +194,15 @@ QString finalNormalizedWinPath(const QString &path) {
     return result;
 }
 
-bool deleteFileWithRetryWin32(const QString &filePath) {
+bool deleteFileWithRetryWin32(const QString &filePath, int maxAttempts = 10) {
     const std::wstring wPath = toWinLongPath(filePath);
     const DWORD attrs = GetFileAttributesW(wPath.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         return true;
     }
     const bool isReparse = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-    for (int attempt = 1; attempt <= 10; ++attempt) {
+    const int attempts = (maxAttempts > 0) ? maxAttempts : 1;
+    for (int attempt = 1; attempt <= attempts; ++attempt) {
         if (!isReparse && (attrs & FILE_ATTRIBUTE_READONLY)) {
             SetFileAttributesW(wPath.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY);
         }
@@ -210,18 +213,21 @@ bool deleteFileWithRetryWin32(const QString &filePath) {
         if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
             return true;
         }
-        QThread::msleep(100);
+        if (attempt < attempts) {
+            QThread::msleep(100);
+        }
     }
     return false;
 }
 
-bool removeDirectoryWithRetryWin32(const QString &dirPath) {
+bool removeDirectoryWithRetryWin32(const QString &dirPath, int maxAttempts = 10) {
     const std::wstring wPath = toWinLongPath(dirPath);
     const DWORD attrs = GetFileAttributesW(wPath.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         return true;
     }
-    for (int attempt = 1; attempt <= 10; ++attempt) {
+    const int attempts = (maxAttempts > 0) ? maxAttempts : 1;
+    for (int attempt = 1; attempt <= attempts; ++attempt) {
         if (RemoveDirectoryW(wPath.c_str())) {
             return true;
         }
@@ -229,13 +235,17 @@ bool removeDirectoryWithRetryWin32(const QString &dirPath) {
         if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
             return true;
         }
-        QThread::msleep(100);
+        if (attempt < attempts) {
+            QThread::msleep(100);
+        }
     }
     return false;
 }
 
 // Deletes dirPath and its contents without EVER traversing any NTFS junction or symlink.
-bool removeDirTreeNoFollowWin32(const QString &dirPath) {
+bool removeDirTreeNoFollowWin32(const QString &dirPath,
+                                int maxAttempts = 10,
+                                const QString &skipTopLevelName = QString()) {
     const std::wstring wDir = toWinLongPath(dirPath);
     const DWORD dirAttrs = GetFileAttributesW(wDir.c_str());
     if (dirAttrs == INVALID_FILE_ATTRIBUTES) {
@@ -244,12 +254,12 @@ bool removeDirTreeNoFollowWin32(const QString &dirPath) {
     if ((dirAttrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
         // Detach the junction/directory symlink itself; never traverse into its target.
         if ((dirAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-            return removeDirectoryWithRetryWin32(dirPath);
+            return removeDirectoryWithRetryWin32(dirPath, maxAttempts);
         }
-        return deleteFileWithRetryWin32(dirPath);
+        return deleteFileWithRetryWin32(dirPath, maxAttempts);
     }
     if ((dirAttrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-        return deleteFileWithRetryWin32(dirPath);
+        return deleteFileWithRetryWin32(dirPath, maxAttempts);
     }
 
     WIN32_FIND_DATAW ffd;
@@ -261,27 +271,34 @@ bool removeDirTreeNoFollowWin32(const QString &dirPath) {
             if (wcscmp(ffd.cFileName, L".") == 0 || wcscmp(ffd.cFileName, L"..") == 0) {
                 continue;
             }
-            const QString childPath = cleanAbsolutePath(dirPath) + QLatin1Char('/') + QString::fromWCharArray(ffd.cFileName);
+            const QString entryName = QString::fromWCharArray(ffd.cFileName);
+            if (!skipTopLevelName.isEmpty() &&
+                entryName.compare(skipTopLevelName, Qt::CaseInsensitive) == 0) {
+                continue;
+            }
+            const QString childPath = cleanAbsolutePath(dirPath) + QLatin1Char('/') + entryName;
             const bool isDir = (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             const bool isReparse = (ffd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
             if (isReparse) {
                 // NEVER follow junctions or symlinks into external targets.
                 if (isDir) {
-                    if (!removeDirectoryWithRetryWin32(childPath)) allOk = false;
+                    if (!removeDirectoryWithRetryWin32(childPath, maxAttempts)) allOk = false;
                 } else {
-                    if (!deleteFileWithRetryWin32(childPath)) allOk = false;
+                    if (!deleteFileWithRetryWin32(childPath, maxAttempts)) allOk = false;
                 }
             } else if (isDir) {
-                if (!removeDirTreeNoFollowWin32(childPath)) allOk = false;
+                if (!removeDirTreeNoFollowWin32(childPath, maxAttempts)) allOk = false;
             } else {
-                if (!deleteFileWithRetryWin32(childPath)) allOk = false;
+                if (!deleteFileWithRetryWin32(childPath, maxAttempts)) allOk = false;
             }
         } while (FindNextFileW(hFind, &ffd));
         FindClose(hFind);
     }
 
-    if (!removeDirectoryWithRetryWin32(dirPath)) {
-        allOk = false;
+    if (skipTopLevelName.isEmpty()) {
+        if (!removeDirectoryWithRetryWin32(dirPath, maxAttempts)) {
+            allOk = false;
+        }
     }
     return allOk;
 }
@@ -350,6 +367,96 @@ void touchHandleMtimeNow(HANDLE hFile) {
     FILETIME now;
     GetSystemTimeAsFileTime(&now);
     SetFileTime(hFile, nullptr, nullptr, &now);
+}
+
+QVector<DWORD> collectJobPids(HANDLE job) {
+    QVector<DWORD> out;
+    if (!job) return out;
+    DWORD capacity = 256;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const size_t bytes = sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) +
+                             static_cast<size_t>(capacity > 0 ? capacity - 1 : 0) * sizeof(ULONG_PTR);
+        std::vector<unsigned char> buf(bytes, 0);
+        auto *list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST *>(buf.data());
+        DWORD retLen = 0;
+        if (QueryInformationJobObject(job, JobObjectBasicProcessIdList, list, static_cast<DWORD>(bytes), &retLen)) {
+            for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i) {
+                const DWORD pid = static_cast<DWORD>(list->ProcessIdList[i]);
+                if (pid != 0) {
+                    out.append(pid);
+                }
+            }
+            return out;
+        }
+        if (GetLastError() == ERROR_MORE_DATA && list->NumberOfAssignedProcesses > capacity) {
+            capacity = list->NumberOfAssignedProcesses + 16;
+            continue;
+        }
+        break;
+    }
+    return out;
+}
+
+quint64 processCreationTime(DWORD pid) {
+    if (pid == 0) return 0;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return 0;
+    FILETIME creation = {}, exitFt = {}, kernelFt = {}, userFt = {};
+    quint64 result = 0;
+    if (GetProcessTimes(h, &creation, &exitFt, &kernelFt, &userFt)) {
+        result = fileTimeToUint64(creation);
+    }
+    CloseHandle(h);
+    return result;
+}
+
+QVector<DWORD> collectDescendantPids(DWORD rootPid) {
+    QVector<DWORD> result;
+    if (rootPid == 0) return result;
+    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (hSnap == INVALID_HANDLE_VALUE) {
+        result.append(rootPid);
+        return result;
+    }
+    QHash<DWORD, QVector<DWORD>> childrenByParent;
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(hSnap, &pe)) {
+        do {
+            childrenByParent[pe.th32ParentProcessID].append(pe.th32ProcessID);
+        } while (Process32NextW(hSnap, &pe));
+    }
+    CloseHandle(hSnap);
+
+    QSet<DWORD> visited;
+    QVector<DWORD> queue;
+    queue.append(rootPid);
+    visited.insert(rootPid);
+    QHash<DWORD, quint64> creationCache;
+    auto getCreation = [&](DWORD p) -> quint64 {
+        auto it = creationCache.find(p);
+        if (it != creationCache.end()) return it.value();
+        const quint64 t = processCreationTime(p);
+        creationCache.insert(p, t);
+        return t;
+    };
+
+    for (int idx = 0; idx < queue.size(); ++idx) {
+        const DWORD parent = queue[idx];
+        result.append(parent);
+        const quint64 parentCreated = getCreation(parent);
+        const QVector<DWORD> kids = childrenByParent.value(parent);
+        for (DWORD child : kids) {
+            if (visited.contains(child)) continue;
+            const quint64 childCreated = getCreation(child);
+            if (parentCreated > 0 && childCreated > 0 && childCreated < parentCreated) {
+                continue;
+            }
+            visited.insert(child);
+            queue.append(child);
+        }
+    }
+    return result;
 }
 
 bool isStandaloneImage(const QString &path) {
@@ -724,10 +831,19 @@ ProcessRunner::ProcessRunner(QObject *parent)
       m_jsRuntimeHintEmitted(false),
       m_hasJsRuntimeForSession(false),
       m_sawYoutubeSession(false),
-      m_sawHttp403(false)
+      m_sawHttp403(false),
+      m_cancelWatchdog(new QTimer(this)),
+      m_removalTimer(new QTimer(this))
 {
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
 
+    m_cancelWatchdog->setSingleShot(true);
+    connect(m_cancelWatchdog, &QTimer::timeout, this, &ProcessRunner::onCancelWatchdog);
+
+    m_removalTimer->setSingleShot(true);
+    connect(m_removalTimer, &QTimer::timeout, this, &ProcessRunner::continueStagingRemoval);
+
+    connect(m_process, &QProcess::started, this, &ProcessRunner::onProcessStarted);
     connect(m_process, &QProcess::readyReadStandardOutput, this, &ProcessRunner::onReadyReadStandardOutput);
     connect(m_process, &QProcess::readyReadStandardError, this, &ProcessRunner::onReadyReadStandardError);
     connect(m_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &ProcessRunner::onProcessFinished);
@@ -735,18 +851,38 @@ ProcessRunner::ProcessRunner(QObject *parent)
 }
 
 ProcessRunner::~ProcessRunner() {
+    blockSignals(true);
+    m_destroying = true;
+    if (m_cancelWatchdog) m_cancelWatchdog->stop();
+    if (m_removalTimer) m_removalTimer->stop();
+    releaseSuspendedHandles(true);
     if (m_process && m_process->state() != QProcess::NotRunning) {
-        cancel();
+        m_isCancelled = true;
+        const qint64 pid = processId();
+        if (m_jobObject) {
+            TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
+        }
+        if (pid > 0) {
+            killProcessTree(static_cast<unsigned long>(pid));
+        }
+        m_process->kill();
+        m_process->waitForFinished(3000);
+    }
+    if (!m_sessionFinalized) {
+        finalizeSession(-1, QProcess::CrashExit);
+    }
+    if (m_cleanupInProgress && m_removalDone) {
+        continueStagingRemoval();
     }
     releaseStagingLock();
     if (m_jobObject) {
-        CloseHandle((HANDLE)m_jobObject);
+        CloseHandle(static_cast<HANDLE>(m_jobObject));
         m_jobObject = nullptr;
     }
 }
 
 bool ProcessRunner::isRunning() const {
-    return m_process && m_process->state() != QProcess::NotRunning;
+    return (m_process && m_process->state() != QProcess::NotRunning) || m_cleanupInProgress;
 }
 
 qint64 ProcessRunner::processId() const {
@@ -863,6 +999,15 @@ int ProcessRunner::sweepStaleStagingDirs(const QString &outputDir,
     return removedCount;
 }
 
+void ProcessRunner::emitFinished(bool success, int exitCode) {
+    m_cleanupInProgress = false;
+    m_isCancelling = false;
+    if (m_cancelWatchdog) {
+        m_cancelWatchdog->stop();
+    }
+    emit finished(success, exitCode);
+}
+
 void ProcessRunner::emitErrorAndFinish(const QString &message, int exitCode) {
     emit logOutputEmitted(message);
     ParsedProgress errProg;
@@ -870,13 +1015,14 @@ void ProcessRunner::emitErrorAndFinish(const QString &message, int exitCode) {
     errProg.isError = true;
     errProg.statusMessage = message;
     emit progressUpdated(errProg);
-    emit finished(false, exitCode);
+    emitFinished(false, exitCode);
 }
 
 void ProcessRunner::startDownload(const QStringList &args, const QString &outputDir, const QString &jobKey) {
     if (isRunning()) return;
 
     releaseStagingLock();
+    releaseSuspendedHandles(false);
     m_outputDir = outputDir.trimmed().isEmpty() ? QString() : cleanAbsolutePath(outputDir);
     m_stagingDir.clear();
     m_effectiveStagingDir.clear();
@@ -886,6 +1032,17 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     m_promotedCount = 0;
     m_anyMoveFailed = false;
     m_sessionFinalized = false;
+    m_isCancelling = false;
+    m_cleanupInProgress = false;
+    m_forceKeepStaging = false;
+    m_removalLockReleased = false;
+    m_removalAttempts = 0;
+    m_removalDone = nullptr;
+    m_lastCancelCleanupOk = true;
+    m_keptStagingDir.clear();
+    m_jobAttached = false;
+    m_startedSuspended = false;
+    m_cancelWatchdogStage = 0;
     m_failedMovePaths.clear();
     m_promotedSourceKeys.clear();
     m_createdFiles.clear();
@@ -1109,26 +1266,71 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     env.insert("PYTHONUTF8", "1");
     m_process->setProcessEnvironment(env);
 
+    initNtApis();
+    m_startedSuspended = (g_NtResumeProcess != nullptr) && (m_jobObject != nullptr);
+    if (m_startedSuspended) {
+        m_process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) {
+            a->flags |= CREATE_SUSPENDED;
+        });
+    } else {
+        m_process->setCreateProcessArgumentsModifier({});
+    }
+
     m_process->start(program, arguments);
+    if (m_process->state() != QProcess::NotRunning) {
+        attachToJobAndResume();
+    }
 
     // Immediately close stdin so non-interactive subprocesses (ffmpeg) never wait for stdin
     m_process->closeWriteChannel();
 
-    if (m_process->waitForStarted(1000)) {
-        if (m_jobObject) {
-            HANDLE hProcess = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, static_cast<DWORD>(m_process->processId()));
-            if (hProcess) {
-                AssignProcessToJobObject((HANDLE)m_jobObject, hProcess);
-                CloseHandle(hProcess);
+    if (m_process->state() != QProcess::NotRunning && !m_jobAttached) {
+        QTimer::singleShot(0, this, [this]() {
+            attachToJobAndResume();
+            if (!m_jobAttached && m_process->state() != QProcess::NotRunning && m_startedSuspended) {
+                emit logOutputEmitted(QStringLiteral("❌  Не удалось запустить процесс загрузки (не возобновлён после создания)"));
+                m_process->kill();
             }
-        }
-    } else if (m_process->state() == QProcess::NotRunning && !m_sessionFinalized) {
+        });
+    }
+
+    if (m_process->state() == QProcess::NotRunning && !m_sessionFinalized) {
         // Process failed to start (e.g. missing yt-dlp.exe): release lock and remove empty staging dir
         releaseStagingLock();
         if (!m_stagingDir.isEmpty() && !hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
             removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
         }
         m_sessionFinalized = true;
+    }
+}
+
+void ProcessRunner::onProcessStarted() {
+    attachToJobAndResume();
+}
+
+void ProcessRunner::attachToJobAndResume() {
+    if (m_jobAttached) return;
+    const qint64 pid64 = processId();
+    if (pid64 <= 0) return;
+    m_jobAttached = true;
+
+    HANDLE hProcess = OpenProcess(
+        PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE,
+        static_cast<DWORD>(pid64));
+    if (hProcess) {
+        if (m_jobObject) {
+            if (!AssignProcessToJobObject(static_cast<HANDLE>(m_jobObject), hProcess)) {
+                emit logOutputEmitted(QStringLiteral("⚠  Не удалось привязать процесс загрузки к Job Object"));
+            }
+        }
+        if (m_startedSuspended && g_NtResumeProcess) {
+            g_NtResumeProcess(hProcess);
+        }
+        CloseHandle(hProcess);
+    } else if (m_startedSuspended) {
+        emit logOutputEmitted(QStringLiteral("❌  Не удалось запустить процесс загрузки (не удалось открыть процесс)"));
+        m_process->kill();
     }
 }
 
@@ -1169,12 +1371,14 @@ void ProcessRunner::promotePendingDoneEntries() {
 }
 
 bool ProcessRunner::pause() {
-    if (!isRunning() || m_isPaused) return false;
+    if (m_process->state() == QProcess::NotRunning || m_isPaused || m_isCancelling || m_cleanupInProgress) {
+        return false;
+    }
+    if (!suspendProcessTree()) {
+        releaseSuspendedHandles(true);
+        return false;
+    }
 
-    qint64 pid = processId();
-    if (pid <= 0) return false;
-
-    suspendProcessTree(static_cast<unsigned long>(pid));
     m_isPaused = true;
     emit pauseStateChanged(true);
 
@@ -1186,12 +1390,9 @@ bool ProcessRunner::pause() {
 }
 
 bool ProcessRunner::resume() {
-    if (!isRunning() || !m_isPaused) return false;
+    if (m_process->state() == QProcess::NotRunning || !m_isPaused) return false;
 
-    qint64 pid = processId();
-    if (pid <= 0) return false;
-
-    resumeProcessTree(static_cast<unsigned long>(pid));
+    releaseSuspendedHandles(true);
     m_isPaused = false;
     emit pauseStateChanged(false);
 
@@ -1203,37 +1404,117 @@ bool ProcessRunner::resume() {
 }
 
 void ProcessRunner::cancel() {
-    if (!isRunning() && !m_isPaused) return;
+    if (m_isCancelling || m_cleanupInProgress || m_sessionFinalized) return;
+    if (m_process->state() == QProcess::NotRunning && !m_isPaused) return;
 
     m_isCancelled = true;
+    m_isCancelling = true;
+    releaseSuspendedHandles(true);
+    m_isPaused = false;
 
-    qint64 pid = processId();
-    if (pid > 0) {
-        resumeProcessTree(static_cast<unsigned long>(pid));
-        QThread::msleep(50);
-    }
-
+    const qint64 pid = processId();
     if (m_jobObject) {
-        TerminateJobObject((HANDLE)m_jobObject, 1);
-        CloseHandle((HANDLE)m_jobObject);
-        m_jobObject = nullptr;
+        TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
     }
-
     if (pid > 0) {
         killProcessTree(static_cast<unsigned long>(pid));
     }
-
     if (m_process->state() != QProcess::NotRunning) {
-        if (!m_process->waitForFinished(3000)) {
+        m_process->kill();
+    }
+
+    m_cancelWatchdogStage = 0;
+    m_cancelWatchdog->start(3000);
+
+    if (m_process->state() == QProcess::NotRunning) {
+        QTimer::singleShot(0, this, [this]() {
+            finalizeSession(-1, QProcess::CrashExit);
+        });
+    }
+}
+
+void ProcessRunner::onCancelWatchdog() {
+    if (m_sessionFinalized) return;
+    if (m_cancelWatchdogStage == 0) {
+        m_cancelWatchdogStage = 1;
+        const qint64 pid = processId();
+        if (m_jobObject) {
+            TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
+        }
+        if (pid > 0) {
+            killProcessTree(static_cast<unsigned long>(pid));
+        }
+        if (m_process->state() != QProcess::NotRunning) {
             m_process->kill();
-            m_process->waitForFinished(1000);
+        }
+        m_cancelWatchdog->start(3000);
+        return;
+    }
+
+    m_forceKeepStaging = true;
+    emit logOutputEmitted(
+        QStringLiteral("⚠  Процесс загрузки не завершился вовремя — временная папка сохранена: %1")
+            .arg(QDir::toNativeSeparators(m_stagingDir)));
+    finalizeSession(-1, QProcess::CrashExit);
+}
+
+void ProcessRunner::beginStagingRemoval(std::function<void(bool removed)> onDone) {
+    if (m_stagingDir.isEmpty()) {
+        releaseStagingLock();
+        if (onDone) onDone(true);
+        return;
+    }
+    if (!isDirectSafeStagingChild(m_stagingDir, m_outputDir)) {
+        releaseStagingLock();
+        if (onDone) onDone(false);
+        return;
+    }
+    m_removalDone = std::move(onDone);
+    m_removalAttempts = 0;
+    m_removalLockReleased = false;
+    continueStagingRemoval();
+}
+
+void ProcessRunner::continueStagingRemoval() {
+    const int per = m_destroying ? 10 : 1;
+    bool ok = false;
+    for (;;) {
+        ++m_removalAttempts;
+        if (!m_removalLockReleased) {
+            ok = removeDirTreeNoFollowWin32(m_stagingDir, per, kLockFileName);
+            if (ok) {
+                releaseStagingLock();
+                m_removalLockReleased = true;
+            }
+        }
+        if (m_removalLockReleased) {
+            const QString lockPath = QDir(m_stagingDir).filePath(kLockFileName);
+            ok = deleteFileWithRetryWin32(lockPath, per) &&
+                 removeDirectoryWithRetryWin32(m_stagingDir, per);
+        }
+        if (ok || !m_destroying || m_removalAttempts >= 10) {
+            break;
         }
     }
 
-    QThread::msleep(150);
+    if (ok) {
+        finishStagingRemoval(true);
+        return;
+    }
+    if (!m_destroying && m_removalAttempts < 10) {
+        m_removalTimer->start(200);
+        return;
+    }
+    releaseStagingLock();
+    finishStagingRemoval(false);
+}
 
-    // Finalize once if onProcessFinished did not already fire synchronously during waitForFinished.
-    finalizeSession(-1, QProcess::CrashExit);
+void ProcessRunner::finishStagingRemoval(bool removed) {
+    auto cb = std::move(m_removalDone);
+    m_removalDone = nullptr;
+    if (cb) {
+        cb(removed);
+    }
 }
 
 void ProcessRunner::collectPendingOutput() {
@@ -1344,7 +1625,7 @@ void ProcessRunner::cleanupStagingOnError() {
     }
 
     for (const QString &path : toDelete) {
-        deleteFileWithRetryWin32(path);
+        deleteFileWithRetryWin32(path, 1);
     }
 }
 
@@ -1438,6 +1719,11 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
         return;
     }
     m_sessionFinalized = true;
+    m_cleanupInProgress = true;
+    if (m_cancelWatchdog) {
+        m_cancelWatchdog->stop();
+    }
+    releaseSuspendedHandles(true);
 
     // Drain any remaining stdout/stderr and promote any finished results recorded in .uml.done
     collectPendingOutput();
@@ -1453,6 +1739,10 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
             writeUtf8LinesWin32(m_doneManifestPath, m_failedMovePaths);
         }
         releaseStagingLock();
+        if (wasCancelled) {
+            m_lastCancelCleanupOk = false;
+            m_keptStagingDir = m_stagingDir;
+        }
         const QString nativeStaging = QDir::toNativeSeparators(m_stagingDir);
         const QString msg = QStringLiteral(
             "❌  Не удалось переместить готовый файл в папку сохранения. Готовые файлы сохранены в: %1")
@@ -1463,14 +1753,29 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
 
     // 2. User cancel: already-finished playlist items were moved above; delete ONLY this staging folder.
     if (wasCancelled) {
-        releaseStagingLock();
-        if (!m_stagingDir.isEmpty()) {
-            if (!removeStagingDirectorySafe(m_stagingDir, m_outputDir, true)) {
+        if (m_jobObject) {
+            TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
+            CloseHandle(static_cast<HANDLE>(m_jobObject));
+            m_jobObject = nullptr;
+        }
+        if (m_forceKeepStaging) {
+            releaseStagingLock();
+            m_lastCancelCleanupOk = false;
+            m_keptStagingDir = m_stagingDir;
+            emitFinished(false, -1);
+            return;
+        }
+        beginStagingRemoval([this](bool removed) {
+            if (!removed) {
+                m_lastCancelCleanupOk = false;
+                m_keptStagingDir = m_stagingDir;
                 emit logOutputEmitted(QStringLiteral("⚠  Не удалось полностью удалить временную папку: %1")
                                           .arg(QDir::toNativeSeparators(m_stagingDir)));
+            } else {
+                m_lastCancelCleanupOk = true;
             }
-        }
-        emit finished(false, -1);
+            emitFinished(false, -1);
+        });
         return;
     }
 
@@ -1480,107 +1785,104 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
         if (!m_outputDir.isEmpty() && m_promotedCount == 0) {
             cleanupStagingOnError();
             if (!m_doneManifestPath.isEmpty()) {
-                deleteFileWithRetryWin32(m_doneManifestPath);
+                deleteFileWithRetryWin32(m_doneManifestPath, 1);
             }
-            releaseStagingLock();
-            QString msg = QStringLiteral("❌  Ошибка загрузки: готовый файл не был создан");
-            if (!m_stagingDir.isEmpty()) {
-                if (hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
-                    msg = QStringLiteral("❌  Ошибка загрузки: готовый файл не был перемещён. Файлы остались в: %1")
-                              .arg(QDir::toNativeSeparators(m_stagingDir));
-                } else {
-                    removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
-                }
+            if (!m_stagingDir.isEmpty() && hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
+                releaseStagingLock();
+                const QString msg = QStringLiteral("❌  Ошибка загрузки: готовый файл не был перемещён. Файлы остались в: %1")
+                                        .arg(QDir::toNativeSeparators(m_stagingDir));
+                emitErrorAndFinish(msg, 1);
+                return;
             }
-            emitErrorAndFinish(msg, 1);
+            beginStagingRemoval([this](bool) {
+                emitErrorAndFinish(QStringLiteral("❌  Ошибка загрузки: готовый файл не был создан"), 1);
+            });
             return;
         }
 
         // Every finished result was moved successfully: remove staging folder and report success.
-        releaseStagingLock();
-        if (!m_stagingDir.isEmpty()) {
-            removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
-        }
-        emit finished(true, 0);
+        beginStagingRemoval([this](bool removed) {
+            if (!removed && !m_stagingDir.isEmpty()) {
+                emit logOutputEmitted(QStringLiteral("⚠  Не удалось удалить временную папку: %1")
+                                          .arg(QDir::toNativeSeparators(m_stagingDir)));
+            }
+            emitFinished(true, 0);
+        });
         return;
     }
 
     // 4. Non-cancel error exit: clean non-resumable temps/covers inside staging, keep staging if resumable.
     cleanupStagingOnError();
     if (!m_doneManifestPath.isEmpty()) {
-        deleteFileWithRetryWin32(m_doneManifestPath);
+        deleteFileWithRetryWin32(m_doneManifestPath, 1);
     }
-    releaseStagingLock();
+    const int reportedExit = (exitCode != 0) ? exitCode : 1;
+    auto finishErr = [this, reportedExit]() {
+        if (!m_jsRuntimeHintEmitted && m_sawYoutubeSession && m_sawHttp403 && !m_hasJsRuntimeForSession) {
+            m_jsRuntimeHintEmitted = true;
+            emit logOutputEmitted(kMissingJsRuntimeHint);
+        }
+        emitFinished(false, reportedExit);
+    };
     if (!m_stagingDir.isEmpty() && !hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
-        removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
-    }
-    if (!m_jsRuntimeHintEmitted && m_sawYoutubeSession && m_sawHttp403 && !m_hasJsRuntimeForSession) {
-        m_jsRuntimeHintEmitted = true;
-        emit logOutputEmitted(kMissingJsRuntimeHint);
-    }
-    emit finished(false, (exitCode != 0) ? exitCode : 1);
-}
-
-void ProcessRunner::suspendProcessTree(unsigned long pid) {
-    initNtApis();
-    if (!g_NtSuspendProcess) return;
-
-    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (hSnap == INVALID_HANDLE_VALUE) return;
-
-    PROCESSENTRY32W pe = { 0 };
-    pe.dwSize = sizeof(pe);
-
-    QList<DWORD> pids;
-    pids.append(pid);
-
-    if (Process32FirstW(hSnap, &pe)) {
-        do {
-            if (pe.th32ParentProcessID == pid) {
-                pids.append(pe.th32ProcessID);
-            }
-        } while (Process32NextW(hSnap, &pe));
-    }
-    CloseHandle(hSnap);
-
-    for (DWORD p : pids) {
-        HANDLE hProcess = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, p);
-        if (hProcess) {
-            g_NtSuspendProcess(hProcess);
-            CloseHandle(hProcess);
-        }
+        beginStagingRemoval([finishErr](bool) {
+            finishErr();
+        });
+    } else {
+        releaseStagingLock();
+        finishErr();
     }
 }
 
-void ProcessRunner::resumeProcessTree(unsigned long pid) {
+bool ProcessRunner::suspendProcessTree() {
     initNtApis();
-    if (!g_NtResumeProcess) return;
+    if (!g_NtSuspendProcess) return false;
+    const qint64 rootPid64 = processId();
+    if (rootPid64 <= 0) return false;
+    const DWORD rootPid = static_cast<DWORD>(rootPid64);
 
-    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (hSnap == INVALID_HANDLE_VALUE) return;
-
-    PROCESSENTRY32W pe = { 0 };
-    pe.dwSize = sizeof(pe);
-
-    QList<DWORD> pids;
-    pids.append(pid);
-
-    if (Process32FirstW(hSnap, &pe)) {
-        do {
-            if (pe.th32ParentProcessID == pid) {
-                pids.append(pe.th32ProcessID);
+    for (int pass = 0; pass < 2; ++pass) {
+        QVector<DWORD> pids = collectDescendantPids(rootPid);
+        if (m_jobObject) {
+            const QVector<DWORD> jobPids = collectJobPids(static_cast<HANDLE>(m_jobObject));
+            for (DWORD jp : jobPids) {
+                if (!pids.contains(jp)) {
+                    pids.append(jp);
+                }
             }
-        } while (Process32NextW(hSnap, &pe));
+        }
+        for (DWORD p : pids) {
+            if (m_suspendedPids.contains(static_cast<unsigned long>(p))) {
+                continue;
+            }
+            HANDLE hProcess = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p);
+            if (!hProcess) {
+                continue;
+            }
+            if (g_NtSuspendProcess(hProcess) >= 0) {
+                m_suspendedHandles.append(hProcess);
+                m_suspendedPids.insert(static_cast<unsigned long>(p));
+            } else {
+                CloseHandle(hProcess);
+            }
+        }
     }
-    CloseHandle(hSnap);
+    return !m_suspendedHandles.isEmpty();
+}
 
-    for (DWORD p : pids) {
-        HANDLE hProcess = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, p);
+void ProcessRunner::releaseSuspendedHandles(bool resumeFirst) {
+    initNtApis();
+    for (int i = m_suspendedHandles.size() - 1; i >= 0; --i) {
+        HANDLE hProcess = static_cast<HANDLE>(m_suspendedHandles[i]);
         if (hProcess) {
-            g_NtResumeProcess(hProcess);
+            if (resumeFirst && g_NtResumeProcess) {
+                g_NtResumeProcess(hProcess);
+            }
             CloseHandle(hProcess);
         }
     }
+    m_suspendedHandles.clear();
+    m_suspendedPids.clear();
 }
 
 void ProcessRunner::killProcessTree(unsigned long pid) {

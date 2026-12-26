@@ -18,10 +18,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QTimer>
 #include "CommandBuilder.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), m_isDark(true), m_isDownloadActive(false),
+      m_closeAfterCancel(false),
       m_runner(new ProcessRunner(this)),
       m_updater(new EngineUpdater(this))
 {
@@ -78,8 +80,13 @@ MainWindow::MainWindow(QWidget *parent)
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    if (m_runner && m_runner->isRunning()) {
-        m_runner->cancel();
+    if (m_runner && (m_runner->isRunning() || m_runner->isPaused())) {
+        m_closeAfterCancel = true;
+        if (!m_runner->isCancelling()) {
+            onCancelRequested();
+        }
+        event->ignore();
+        return;
     }
     QMainWindow::closeEvent(event);
 }
@@ -266,20 +273,27 @@ void MainWindow::onStartDownload(DownloadMode mode) {
 }
 
 void MainWindow::onPauseRequested() {
-    if (!m_runner->isRunning()) return;
+    if (m_runner->isCancelling() || !m_runner->isRunning()) return;
     if (m_runner->isPaused()) {
-        m_runner->resume();
-        m_mainPanel->appendLog("▶  Загрузка возобновлена пользователем");
+        if (m_runner->resume()) {
+            m_mainPanel->appendLog("▶  Загрузка возобновлена пользователем");
+        }
     } else {
-        m_runner->pause();
-        m_mainPanel->appendLog("⏸  Загрузка приостановлена пользователем");
+        if (m_runner->pause()) {
+            m_mainPanel->appendLog("⏸  Загрузка приостановлена пользователем");
+        }
     }
 }
 
 void MainWindow::onCancelRequested() {
+    if (m_runner->isCancelling()) return;
     if (m_runner->isRunning() || m_runner->isPaused()) {
         m_mainPanel->appendLog("✕  Отмена загрузки пользователем...");
         m_runner->cancel();
+        if (m_runner->isCancelling()) {
+            m_mainPanel->setCancellingState(true);
+            m_mainPanel->setStatus("⏳  Отмена загрузки...");
+        }
     }
 }
 
@@ -288,6 +302,7 @@ void MainWindow::onPauseStateChanged(bool isPaused) {
 }
 
 void MainWindow::onProgressUpdated(const ParsedProgress &progress) {
+    if (m_runner->isCancelling()) return;
     if (progress.isIndeterminate) {
         m_mainPanel->setProgress(0, true);
     } else if (progress.hasPercentage) {
@@ -300,7 +315,7 @@ void MainWindow::onProgressUpdated(const ParsedProgress &progress) {
 }
 
 void MainWindow::onLogEmitted(const QString &rawLine) {
-    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[Thumbnails]", "Не найден Node.js или Deno", "❌", "⚠"};
+    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[ThumbnailsConvertor]", "[EmbedThumbnail]", "Не найден Node.js или Deno", "❌", "⚠"};
     bool important = false;
     for (const QString &kw : keywords) {
         if (rawLine.contains(kw)) {
@@ -323,8 +338,15 @@ void MainWindow::onProcessFinished(bool success, int exitCode) {
     m_sidebar->setDownloadActiveState(false);
     if (exitCode == -1) {
         m_mainPanel->setProgress(0, false);
-        m_mainPanel->setStatus("✕  Загрузка отменена");
-        m_mainPanel->appendLog("✕  Загрузка отменена. Временные файлы удалены.");
+        if (m_runner->lastCancelCleanupOk()) {
+            m_mainPanel->setStatus("✕  Загрузка отменена");
+            m_mainPanel->appendLog("✕  Загрузка отменена. Временные файлы удалены.");
+        } else {
+            m_mainPanel->setStatus("⚠  Загрузка отменена — часть временных файлов не удалось удалить");
+            m_mainPanel->appendLog(
+                QStringLiteral("⚠  Загрузка отменена, но часть временных файлов не удалось удалить: %1")
+                    .arg(QDir::toNativeSeparators(m_runner->keptStagingDir())));
+        }
     } else if (success) {
         m_mainPanel->setProgress(100, false);
         m_mainPanel->setStatus("✅  Загрузка завершена!");
@@ -337,6 +359,11 @@ void MainWindow::onProcessFinished(bool success, int exitCode) {
             m_mainPanel->setStatus("❌  Ошибка загрузки — подробности в логе ниже");
         }
         m_mainPanel->appendLog(QString("❌  Процесс завершился с ошибкой (код выхода %1)").arg(exitCode));
+    }
+
+    if (m_closeAfterCancel) {
+        m_closeAfterCancel = false;
+        QTimer::singleShot(0, this, &QWidget::close);
     }
 }
 

@@ -1,0 +1,371 @@
+// Stage H2 offscreen Qt UI regression tests (F-13 UI cancel/close, F-16, F-17).
+// Uses ONLY the public API present in base 7853447 plus findChild by objectName
+// so this exact source compiles unmodified on 7853447 (failing-before proof)
+// and on Stage H2 (passing-after verification).
+// Uses UML_CONFIG_PATH and QTemporaryDir exclusively; never touches ~/.uml_config.json.
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QLabel>
+#include <QLibraryInfo>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <windows.h>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <vector>
+#include "CommandBuilder.h"
+#include "MainPanel.h"
+#include "MainWindow.h"
+#include "ProcessRunner.h"
+#include "SidebarWidget.h"
+#include "test_helpers.h"
+
+namespace {
+
+int maybeRunFakeYtDlpMode(int argc, char *argv[]) {
+    if (argc == 2 && std::strcmp(argv[1], "--version") == 0) {
+        std::printf("2026.99.01\n");
+        std::fflush(stdout);
+        return 0;
+    }
+    if (argc >= 2 && std::strncmp(argv[argc - 1], "https://example.test/", 21) == 0) {
+        const char *url = argv[argc - 1];
+        if (std::strstr(url, "/hang-staged") != nullptr) {
+            std::string stageDir;
+            for (int i = 1; i < argc; ++i) {
+                if (std::strcmp(argv[i], "-P") == 0 && i + 1 < argc) {
+                    stageDir = argv[++i];
+                    break;
+                }
+            }
+            if (!stageDir.empty()) {
+                const std::string partFile = stageDir + "\\Locked.mp4.part";
+                if (FILE *fp = std::fopen(partFile.c_str(), "wb")) {
+                    std::fwrite("locked partial bytes", 1, 20, fp);
+                    std::fclose(fp);
+                }
+                std::printf("[download] Destination: %s\\Locked.mp4\n", stageDir.c_str());
+            }
+            std::printf("[download]   5.0%% of 10.00MiB at 1.00MiB/s ETA 00:09\n");
+            std::fflush(stdout);
+            for (;;) {
+                Sleep(60000);
+            }
+        }
+        if (std::strstr(url, "/hang") != nullptr) {
+            std::printf("[download]   5.0%% of 10.00MiB at 1.00MiB/s ETA 00:09\n");
+            std::fflush(stdout);
+            for (;;) {
+                Sleep(60000);
+            }
+        }
+        return 2;
+    }
+    return -1;
+}
+
+struct FileLockGuard {
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    void lockExclusive(const QString &path) {
+        const std::wstring wPath = QDir::toNativeSeparators(path).toStdWString();
+        handle = CreateFileW(wPath.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        TEST_ASSERT(handle != INVALID_HANDLE_VALUE, "failed to lock file: " + path.toStdString());
+    }
+    void unlock() {
+        if (handle != INVALID_HANDLE_VALUE) {
+            CloseHandle(handle);
+            handle = INVALID_HANDLE_VALUE;
+        }
+    }
+    ~FileLockGuard() { unlock(); }
+};
+
+struct ConnectionGuard {
+    QMetaObject::Connection conn;
+    ~ConnectionGuard() {
+        if (conn) {
+            QObject::disconnect(conn);
+        }
+    }
+};
+
+void assertAllIdleEnabled(SidebarWidget *sidebar, MainPanel *panel, const std::string &ctx) {
+    TEST_ASSERT(sidebar->updateEngineButton()->isEnabled(), ctx + ": update button must be enabled");
+    TEST_ASSERT(panel->downloadButton()->isEnabled(), ctx + ": download button must be enabled");
+    TEST_ASSERT(panel->audioOnlyButton()->isEnabled(), ctx + ": MP3 button must be enabled");
+    TEST_ASSERT(panel->thumbnailButton()->isEnabled(), ctx + ": preview button must be enabled");
+    TEST_ASSERT(!panel->pauseButton()->isEnabled(), ctx + ": pause button must be disabled");
+    TEST_ASSERT(!panel->cancelButton()->isEnabled(), ctx + ": cancel button must be disabled");
+}
+
+} // namespace
+
+int main(int argc, char *argv[]) {
+    const int fakeRc = maybeRunFakeYtDlpMode(argc, argv);
+    if (fakeRc >= 0) {
+        return fakeRc;
+    }
+
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+
+    QApplication app(argc, argv);
+
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) {
+        std::cerr << "FAIL: failed to create sandbox temp dir" << std::endl;
+        return 1;
+    }
+
+    const QString tempConfig = QDir(sandbox.path()).filePath(QStringLiteral("uml_h2_ui_config.json"));
+    qputenv("UML_CONFIG_PATH", tempConfig.toUtf8());
+
+    const QString binDir = QDir(sandbox.path()).filePath(QStringLiteral("bin"));
+    const QString downloadsDir = QDir(sandbox.path()).filePath(QStringLiteral("downloads"));
+    if (!QDir().mkpath(binDir) || !QDir().mkpath(downloadsDir)) {
+        std::cerr << "FAIL: failed to create sandbox subdirs" << std::endl;
+        return 1;
+    }
+
+    const QString selfPath = QCoreApplication::applicationFilePath();
+    const QString fakeYtDlpPath = QDir(binDir).filePath(QStringLiteral("yt-dlp.exe"));
+    if (!QFile::copy(selfPath, fakeYtDlpPath)) {
+        std::cerr << "FAIL: failed to stage fake yt-dlp.exe" << std::endl;
+        return 1;
+    }
+
+    const QString qtBinDir = QLibraryInfo::path(QLibraryInfo::BinariesPath);
+    const QByteArray oldPath = qgetenv("PATH");
+    const QString newPath = QDir::toNativeSeparators(binDir) + QLatin1Char(';') +
+                            QDir::toNativeSeparators(qtBinDir) + QLatin1Char(';') +
+                            QString::fromLocal8Bit(oldPath);
+    qputenv("PATH", newPath.toLocal8Bit());
+
+    const QString resolvedYt = QDir::fromNativeSeparators(CommandBuilder::findYtDlpCmd());
+    if (resolvedYt.compare(QDir::fromNativeSeparators(fakeYtDlpPath), Qt::CaseInsensitive) != 0) {
+        std::cerr << "FAIL: CommandBuilder did not resolve sandbox fake yt-dlp.exe: "
+                  << resolvedYt.toStdString() << std::endl;
+        return 1;
+    }
+
+    MainWindow window;
+    window.show();
+    QCoreApplication::processEvents();
+
+    SidebarWidget *sidebar = window.findChild<SidebarWidget *>();
+    MainPanel *panel = window.findChild<MainPanel *>();
+    ProcessRunner *runner = window.findChild<ProcessRunner *>();
+    auto *logArea = panel ? panel->findChild<QPlainTextEdit *>(QStringLiteral("LogArea")) : nullptr;
+    auto *statusLabel = panel ? panel->findChild<QLabel *>(QStringLiteral("StatusLabel")) : nullptr;
+    auto *cropCheckBox = panel ? panel->findChild<QCheckBox *>(QStringLiteral("timeCropCheckbox")) : nullptr;
+    auto *timeStartInput = panel ? panel->findChild<QLineEdit *>(QStringLiteral("timeStartInput")) : nullptr;
+
+    if (!sidebar || !panel || !runner || !logArea || !statusLabel || !cropCheckBox || !timeStartInput) {
+        std::cerr << "FAIL: could not locate required MainWindow/MainPanel child widgets" << std::endl;
+        return 1;
+    }
+    sidebar->setSavePath(downloadsDir);
+
+    struct Scenario {
+        const char *name;
+        std::function<void()> fn;
+    };
+
+    const std::vector<Scenario> scenarios = {
+        {"F16_timestamp_url_prefills_only", [&]() {
+            cropCheckBox->setChecked(false);
+            timeStartInput->clear();
+
+            const QString urlWithT = QStringLiteral("https://www.youtube.com/watch?v=jNQXAC9IVRw&t=10s");
+            panel->setUrlText(urlWithT);
+            QCoreApplication::processEvents();
+
+            TEST_ASSERT(!cropCheckBox->isChecked(), "timestamp URL must NOT auto-enable crop checkbox");
+            TEST_ASSERT(panel->timeStartText().isEmpty(),
+                        "timeStartText() must be empty while checkbox is unchecked");
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:10"),
+                        "timeStartInput must be prefilled with 00:10, got: " + timeStartInput->text().toStdString());
+            TEST_ASSERT(statusLabel->text().contains(QStringLiteral("таймкод")),
+                        "status must display timestamp hint, got: " + statusLabel->text().toStdString());
+
+            const QStringList cmd = CommandBuilder::buildCommand(
+                urlWithT, QStringLiteral("1080p"), DownloadMode::Video, downloadsDir,
+                QString(), panel->timeStartText(), panel->timeEndText());
+            TEST_ASSERT(!cmd.contains(QStringLiteral("--download-sections")),
+                        "unchecked crop must NOT add --download-sections to command");
+
+            // Switching to URL without t= clears the auto-filled input
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=jNQXAC9IVRw"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(!cropCheckBox->isChecked(), "checkbox must remain unchecked");
+            TEST_ASSERT(timeStartInput->text().isEmpty(),
+                        "auto-filled timeStartInput must be cleared when pasting URL without t=, got: " +
+                        timeStartInput->text().toStdString());
+
+            // Manual input is never overwritten by timestamp URL
+            timeStartInput->setText(QStringLiteral("00:30"));
+            panel->setUrlText(urlWithT);
+            QCoreApplication::processEvents();
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:30"),
+                        "manual timeStartInput must not be overwritten");
+            TEST_ASSERT(!cropCheckBox->isChecked(), "checkbox must remain unchecked with manual input");
+
+            // Manual checked checkbox + value are never cleared by URL without t=
+            cropCheckBox->setChecked(true);
+            timeStartInput->setText(QStringLiteral("00:20"));
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=jNQXAC9IVRw"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(cropCheckBox->isChecked(), "manual checked crop checkbox must stay checked");
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:20"),
+                        "manual crop start must stay 00:20");
+
+            // Reset UI state for subsequent scenarios
+            cropCheckBox->setChecked(false);
+            timeStartInput->clear();
+        }},
+
+        {"F17_log_filter_thumbnails_convertor", [&]() {
+            panel->clearLog();
+            const QString line1 = QStringLiteral("[ThumbnailsConvertor] Converting thumbnail \"C:\\x.webp\" to jpg");
+            const QString line2 = QStringLiteral("[EmbedThumbnail] ffmpeg: Adding thumbnail to \"C:\\x.mp4\"");
+            window.onLogEmitted(line1);
+            window.onLogEmitted(line2);
+            QCoreApplication::processEvents();
+
+            const QString text = logArea->toPlainText();
+            TEST_ASSERT(text.contains(QStringLiteral("[ThumbnailsConvertor]")),
+                        "LogArea must display [ThumbnailsConvertor] lines");
+            TEST_ASSERT(text.contains(QStringLiteral("[EmbedThumbnail]")),
+                        "LogArea must display [EmbedThumbnail] lines");
+        }},
+
+        {"F13_F17_cancel_locked_staging_ui", [&]() {
+            bool finished = false;
+            int exitCode = 0;
+            ConnectionGuard connFin{QObject::connect(runner, &ProcessRunner::finished, [&](bool, int code) {
+                finished = true;
+                exitCode = code;
+            })};
+
+            panel->setUrlText(QStringLiteral("https://example.test/hang-staged"));
+            panel->downloadButton()->click();
+            TEST_ASSERT(waitUntil([&]() {
+                return runner->isRunning() &&
+                       !runner->stagingDir().isEmpty() &&
+                       QFileInfo::exists(QDir(runner->stagingDir()).filePath(QStringLiteral("Locked.mp4.part")));
+            }, 10000), "hang-staged did not create Locked.mp4.part in staging");
+
+            const QString stage = runner->stagingDir();
+            const QString partFile = QDir(stage).filePath(QStringLiteral("Locked.mp4.part"));
+
+            FileLockGuard lockGuard;
+            lockGuard.lockExclusive(partFile);
+
+            QTimer pulse;
+            pulse.setInterval(20);
+            QElapsedTimer tickTimer;
+            tickTimer.start();
+            qint64 maxGapMs = 0;
+            QObject::connect(&pulse, &QTimer::timeout, [&]() {
+                const qint64 gap = tickTimer.restart();
+                if (gap > maxGapMs) maxGapMs = gap;
+            });
+            pulse.start();
+
+            QElapsedTimer clickTimer;
+            clickTimer.start();
+            panel->cancelButton()->click();
+            const qint64 clickMs = clickTimer.elapsed();
+
+            const QString statusRightAfterClick = statusLabel->text();
+            const bool cancelDisabledRightAfterClick = !panel->cancelButton()->isEnabled();
+
+            TEST_ASSERT(clickMs < 500,
+                        "cancelButton()->click() blocked UI thread for " + std::to_string(clickMs) + " ms");
+            TEST_ASSERT(statusRightAfterClick.contains(QStringLiteral("Отмена загрузки")),
+                        "status must show cancelling state immediately, got: " + statusRightAfterClick.toStdString());
+            TEST_ASSERT(cancelDisabledRightAfterClick,
+                        "cancel button must be disabled while cancelling");
+
+            const bool doneOk = waitUntil([&]() { return finished; }, 10000);
+            pulse.stop();
+
+            TEST_ASSERT(doneOk, "finished not emitted after locked-staging UI cancel");
+            TEST_ASSERT(exitCode == -1, "expected exitCode -1");
+            TEST_ASSERT(maxGapMs < 500,
+                        "UI event loop stalled during cancel cleanup: maxGapMs=" + std::to_string(maxGapMs));
+
+            const QString logText = logArea->toPlainText();
+            TEST_ASSERT(!logText.contains(QStringLiteral("Временные файлы удалены")),
+                        "must NOT claim temporary files were deleted when staging removal failed");
+            TEST_ASSERT(logText.contains(QStringLiteral("часть временных файлов не удалось удалить")),
+                        "must warn user that staging removal was incomplete");
+            TEST_ASSERT(logText.contains(QFileInfo(stage).fileName(), Qt::CaseInsensitive),
+                        "warning log must include staging directory name");
+            TEST_ASSERT(statusLabel->text().startsWith(QStringLiteral("⚠")),
+                        "status after failed cancel cleanup must start with ⚠, got: " + statusLabel->text().toStdString());
+            assertAllIdleEnabled(sidebar, panel, "after-locked-cancel");
+
+            lockGuard.unlock();
+        }},
+
+        {"F13_close_during_download_deferred_idempotent", [&]() {
+            bool sawOutput = false;
+            bool finished = false;
+            ConnectionGuard connLog{QObject::connect(runner, &ProcessRunner::logOutputEmitted, [&](const QString &) {
+                sawOutput = true;
+            })};
+            ConnectionGuard connFin{QObject::connect(runner, &ProcessRunner::finished, [&](bool, int) {
+                finished = true;
+            })};
+
+            panel->setUrlText(QStringLiteral("https://example.test/hang"));
+            panel->downloadButton()->click();
+            TEST_ASSERT(waitUntil([&]() { return runner->isRunning() && sawOutput; }, 10000),
+                        "hang download did not start");
+
+            window.close();
+            TEST_ASSERT(window.isVisible(), "window must defer close until async cancel finishes");
+            TEST_ASSERT(runner->isRunning(), "runner must still be active/cancelling immediately after close()");
+
+            // Repeated close during cancel must be idempotent (no crash, still deferred)
+            window.close();
+            TEST_ASSERT(window.isVisible(), "second close() during cancel must stay deferred");
+
+            TEST_ASSERT(waitUntil([&]() { return finished; }, 10000), "cancel triggered by close() never finished");
+            TEST_ASSERT(waitUntil([&]() { return !window.isVisible(); }, 5000),
+                        "window did not close automatically after deferred cancel finished");
+        }},
+    };
+
+    int passed = 0;
+    int failed = 0;
+    for (const Scenario &s : scenarios) {
+        std::cout << "[RUN] " << s.name << std::endl;
+        try {
+            s.fn();
+            std::cout << "[PASS] " << s.name << std::endl;
+            ++passed;
+        } catch (const TestFailure &f) {
+            std::cerr << "[FAIL] " << s.name << ": " << f.what() << std::endl;
+            ++failed;
+        } catch (const std::exception &ex) {
+            std::cerr << "[FAIL] " << s.name << ": unexpected exception: " << ex.what() << std::endl;
+            ++failed;
+        }
+    }
+
+    std::cout << passed << " passed, " << failed << " failed" << std::endl;
+    return failed == 0 ? 0 : 1;
+}

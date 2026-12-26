@@ -10,7 +10,8 @@
 MainPanel::MainPanel(QWidget *parent)
     : QWidget(parent),
       m_isDownloading(false),
-      m_isUpdatingEngine(false)
+      m_isUpdatingEngine(false),
+      m_isCancelling(false)
 {
     setObjectName("MainPanelWidget");
     setAttribute(Qt::WA_StyledBackground, true);
@@ -231,39 +232,56 @@ void MainPanel::onCropToggled(bool checked) {
 }
 
 void MainPanel::parseAndSetTimestampFromUrl(const QString &urlStr) {
-    if (urlStr.isEmpty()) return;
+    QString formatted;
+    if (!urlStr.isEmpty()) {
+        static QRegularExpression rxT(R"([?&](?:t|start)=([0-9hms]+))", QRegularExpression::CaseInsensitiveOption);
+        QRegularExpressionMatch match = rxT.match(urlStr);
+        if (match.hasMatch()) {
+            QString timeRaw = match.captured(1);
 
-    static QRegularExpression rxT(R"([?&](?:t|start)=([0-9hms]+))", QRegularExpression::CaseInsensitiveOption);
-    QRegularExpressionMatch match = rxT.match(urlStr);
-    if (match.hasMatch()) {
-        QString timeRaw = match.captured(1);
+            static QRegularExpression rxHMS(R"((?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?)", QRegularExpression::CaseInsensitiveOption);
+            QRegularExpressionMatch hmsMatch = rxHMS.match(timeRaw);
 
-        static QRegularExpression rxHMS(R"((?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?)", QRegularExpression::CaseInsensitiveOption);
-        QRegularExpressionMatch hmsMatch = rxHMS.match(timeRaw);
-
-        int totalSeconds = 0;
-        if (hmsMatch.hasMatch() && (hmsMatch.captured(1).length() > 0 || hmsMatch.captured(2).length() > 0 || hmsMatch.captured(3).length() > 0)) {
-            int h = hmsMatch.captured(1).toInt();
-            int m = hmsMatch.captured(2).toInt();
-            int s = hmsMatch.captured(3).toInt();
-            totalSeconds = h * 3600 + m * 60 + s;
-        } else {
-            totalSeconds = timeRaw.toInt();
-        }
-
-        if (totalSeconds > 0) {
-            int hours = totalSeconds / 3600;
-            int mins = (totalSeconds % 3600) / 60;
-            int secs = totalSeconds % 60;
-
-            QString formatted;
-            if (hours > 0) {
-                formatted = QString::asprintf("%02d:%02d:%02d", hours, mins, secs);
+            int totalSeconds = 0;
+            if (hmsMatch.hasMatch() && (hmsMatch.captured(1).length() > 0 || hmsMatch.captured(2).length() > 0 || hmsMatch.captured(3).length() > 0)) {
+                int h = hmsMatch.captured(1).toInt();
+                int m = hmsMatch.captured(2).toInt();
+                int s = hmsMatch.captured(3).toInt();
+                totalSeconds = h * 3600 + m * 60 + s;
             } else {
-                formatted = QString::asprintf("%02d:%02d", mins, secs);
+                totalSeconds = timeRaw.toInt();
             }
-            m_cropCheckBox->setChecked(true);
+
+            if (totalSeconds > 0) {
+                int hours = totalSeconds / 3600;
+                int mins = (totalSeconds % 3600) / 60;
+                int secs = totalSeconds % 60;
+
+                if (hours > 0) {
+                    formatted = QString::asprintf("%02d:%02d:%02d", hours, mins, secs);
+                } else {
+                    formatted = QString::asprintf("%02d:%02d", mins, secs);
+                }
+            }
+        }
+    }
+
+    const QString current = m_timeStartInput->text().trimmed();
+    const bool fieldIsAuto = !m_autoFilledStart.isEmpty() && current == m_autoFilledStart;
+    const bool fieldFree = current.isEmpty() || fieldIsAuto;
+    const bool cropChecked = m_cropCheckBox->isChecked();
+
+    if (!formatted.isEmpty()) {
+        if (fieldFree && !cropChecked) {
             m_timeStartInput->setText(formatted);
+            m_autoFilledStart = formatted;
+            setStatus(QStringLiteral("⏱  В ссылке есть таймкод %1 — включите «Обрезку по времени», чтобы скачать с этого места").arg(formatted));
+        }
+    } else if (fieldIsAuto && !cropChecked) {
+        m_timeStartInput->clear();
+        m_autoFilledStart.clear();
+        if (m_statusLabel->text().startsWith(QStringLiteral("⏱  В ссылке есть таймкод"))) {
+            setStatus(QStringLiteral("Готов к работе"));
         }
     }
 }
@@ -331,6 +349,8 @@ void MainPanel::setProgress(int percent, bool isIndeterminate) {
 }
 
 void MainPanel::setGuiDownloadingState(bool downloading) {
+    m_isCancelling = false;
+    m_cancelBtn->setText("✕ Отмена");
     m_isDownloading = downloading;
     m_urlInput->setEnabled(!downloading);
     m_nameInput->setEnabled(!downloading);
@@ -346,6 +366,17 @@ void MainPanel::setGuiDownloadingState(bool downloading) {
         m_pauseBtn->setText("⏸ Пауза");
     }
     updateActionButtonsState();
+}
+
+void MainPanel::setCancellingState(bool cancelling) {
+    m_isCancelling = cancelling;
+    if (cancelling) {
+        m_pauseBtn->setEnabled(false);
+        m_cancelBtn->setEnabled(false);
+        m_cancelBtn->setText("⏳ Отмена...");
+    } else {
+        m_cancelBtn->setText("✕ Отмена");
+    }
 }
 
 void MainPanel::setUpdatingEngineState(bool updating) {

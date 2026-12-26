@@ -141,6 +141,47 @@ std::string replaceAll(std::string text, const std::string &from, const std::str
     }
 }
 
+bool spawnSelf(const std::wstring &argsTail) {
+    wchar_t exePath[32768];
+    const DWORD cap = static_cast<DWORD>(sizeof(exePath) / sizeof(exePath[0]));
+    const DWORD len = GetModuleFileNameW(nullptr, exePath, cap);
+    if (len == 0 || len >= cap) {
+        return false;
+    }
+    const std::wstring cmdLine = L"\"" + std::wstring(exePath, len) + L"\" " + argsTail;
+    std::vector<wchar_t> mutableCmd(cmdLine.begin(), cmdLine.end());
+    mutableCmd.push_back(L'\0');
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+int countNonEmptyLines(const std::string &text) {
+    int count = 0;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos) nl = text.size();
+        bool hasNonWs = false;
+        for (size_t i = pos; i < nl; ++i) {
+            if (text[i] != ' ' && text[i] != '\r' && text[i] != '\t') {
+                hasNonWs = true;
+                break;
+            }
+        }
+        if (hasNonWs) ++count;
+        pos = nl + 1;
+    }
+    return count;
+}
+
 struct ParsedFlags {
     std::wstring stageDir;
     std::wstring printSpec;
@@ -597,6 +638,24 @@ int runScenario(const std::wstring &scenario, const std::wstring &origDir,
         return 1;
     }
 
+    if (scenario == L"h2-tree") {
+        const std::wstring &pidsFile = marker;
+        const std::wstring &hbFile = outsideFile;
+        appendUtf8Line(pidsFile, "root " + std::to_string(GetCurrentProcessId()));
+        if (!spawnSelf(L"--h2-tree-child \"" + pidsFile + L"\" \"" + hbFile + L"\"")) {
+            emitErrLine("ERROR: failed to spawn h2-tree child");
+            return 2;
+        }
+        for (int i = 0; i < 250; ++i) {
+            if (countNonEmptyLines(readFileUtf8(pidsFile)) >= 3) {
+                break;
+            }
+            Sleep(20);
+        }
+        emitLine("FAKE_YTDLP: READY");
+        sleepForever();
+    }
+
     emitLine("unknown scenario");
     return 2;
 }
@@ -608,6 +667,29 @@ int main() {
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) {
         return 2;
+    }
+
+    if (argc >= 4 && std::wstring(argv[1]) == L"--h2-tree-child") {
+        const std::wstring pidsFile(argv[2]);
+        const std::wstring hbFile(argv[3]);
+        LocalFree(argv);
+        appendUtf8Line(pidsFile, "child " + std::to_string(GetCurrentProcessId()));
+        spawnSelf(L"--h2-tree-grandchild \"" + hbFile + L"\" \"" + pidsFile + L"\"");
+        sleepForever();
+    }
+
+    if (argc >= 4 && std::wstring(argv[1]) == L"--h2-tree-grandchild") {
+        const std::wstring hbFile(argv[2]);
+        const std::wstring pidsFile(argv[3]);
+        LocalFree(argv);
+        appendUtf8Line(pidsFile, "grandchild " + std::to_string(GetCurrentProcessId()));
+        unsigned long long counter = 0;
+        for (;;) {
+            ++counter;
+            const std::string val = std::to_string(counter);
+            createFile(hbFile, val.c_str());
+            Sleep(20);
+        }
     }
 
     std::vector<std::wstring> positional;

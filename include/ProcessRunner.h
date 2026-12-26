@@ -6,6 +6,8 @@
 #include <QStringList>
 #include <QVector>
 #include <QSet>
+#include <QTimer>
+#include <functional>
 #include "ProgressParser.h"
 #include "DownloadProgressAggregator.h"
 
@@ -22,6 +24,9 @@ public:
     bool isPaused() const { return m_isPaused; }
     qint64 processId() const;
     QString stagingDir() const { return m_stagingDir; }
+    bool isCancelling() const { return m_isCancelling; }
+    bool lastCancelCleanupOk() const { return m_lastCancelCleanupOk; }
+    QString keptStagingDir() const { return m_keptStagingDir; }
 
     void startDownload(const QStringList &args,
                        const QString &outputDir,
@@ -45,6 +50,9 @@ private slots:
     void onReadyReadStandardError();
     void onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
     void onProcessErrorOccurred(QProcess::ProcessError error);
+    void onProcessStarted();
+    void onCancelWatchdog();
+    void continueStagingRemoval();
 
 private:
     void processLineBuffer(QString &buffer, bool isErrorStream);
@@ -56,9 +64,13 @@ private:
     void releaseStagingLock();
     void finalizeSession(int exitCode, QProcess::ExitStatus exitStatus);
     void emitErrorAndFinish(const QString &message, int exitCode);
-    void suspendProcessTree(unsigned long parentPid);
-    void resumeProcessTree(unsigned long parentPid);
+    bool suspendProcessTree();
+    void releaseSuspendedHandles(bool resumeFirst);
     void killProcessTree(unsigned long parentPid);
+    void attachToJobAndResume();
+    void beginStagingRemoval(std::function<void(bool removed)> onDone);
+    void finishStagingRemoval(bool removed);
+    void emitFinished(bool success, int exitCode);
 
     QProcess *m_process;
     void *m_jobObject;
@@ -88,6 +100,23 @@ private:
     bool m_sawYoutubeSession;
     bool m_sawHttp403;
     DownloadProgressAggregator m_aggregator;
+
+    QVector<void*> m_suspendedHandles;
+    QSet<unsigned long> m_suspendedPids;
+    QTimer *m_cancelWatchdog = nullptr;
+    int m_cancelWatchdogStage = 0;
+    QTimer *m_removalTimer = nullptr;
+    int m_removalAttempts = 0;
+    bool m_removalLockReleased = false;
+    std::function<void(bool)> m_removalDone;
+    bool m_jobAttached = false;
+    bool m_startedSuspended = false;
+    bool m_isCancelling = false;
+    bool m_cleanupInProgress = false;
+    bool m_forceKeepStaging = false;
+    bool m_destroying = false;
+    bool m_lastCancelCleanupOk = true;
+    QString m_keptStagingDir;
 };
 
 #endif // PROCESSRUNNER_H

@@ -37,6 +37,33 @@ set_tests_properties(H1FileSafety PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestH2ProcessLifecycle test_h2_process_lifecycle.cpp)
+target_link_libraries(TestH2ProcessLifecycle PRIVATE UmlCore)
+add_dependencies(TestH2ProcessLifecycle FakeYtDlp)
+add_test(NAME H2ProcessLifecycle COMMAND TestH2ProcessLifecycle $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(H2ProcessLifecycle PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+add_executable(TestH2Ui
+    test_h2_ui.cpp
+    ../src/MainWindow.cpp
+    ../src/SidebarWidget.cpp
+    ../src/ToggleSwitch.cpp
+    ../src/MainPanel.cpp
+    ../include/MainWindow.h
+    ../include/SidebarWidget.h
+    ../include/ToggleSwitch.h
+    ../include/MainPanel.h
+    ../resources/resources.qrc
+)
+target_link_libraries(TestH2Ui PRIVATE UmlCore Qt6::Widgets Qt6::Network)
+add_test(NAME H2Ui COMMAND TestH2Ui)
+set_tests_properties(H2Ui PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 add_executable(TestProgressPassthrough test_progress_passthrough.cpp)
 target_link_libraries(TestProgressPassthrough PRIVATE UmlCore)
 add_dependencies(TestProgressPassthrough FakeYtDlp)
@@ -196,6 +223,8 @@ if(MSVC)
     target_compile_options(FakeYtDlp PRIVATE /utf-8)
     target_compile_options(TestCleanupSafety PRIVATE /utf-8)
     target_compile_options(TestH1FileSafety PRIVATE /utf-8)
+    target_compile_options(TestH2ProcessLifecycle PRIVATE /utf-8)
+    target_compile_options(TestH2Ui PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
     target_compile_options(TestProgressMonotonicity PRIVATE /utf-8)
     target_compile_options(TestProgressFixtures PRIVATE /utf-8)
