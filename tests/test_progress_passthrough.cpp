@@ -99,8 +99,8 @@ int main(int argc, char *argv[]) {
         TEST_ASSERT(success && exitCode == 0, "expected successful finish");
 
         const QString expectedJsHint = QStringLiteral(
-            "Не найден Node.js или Deno: часть видео с YouTube может не скачаться (ошибка 403). "
-            "Установите Node.js с nodejs.org и перезапустите программу.");
+            "Не найден JS-рантайм (проверьте наличие tools\\qjs.exe в папке программы "
+            "или установите Node.js / Deno): часть видео с YouTube может не скачаться (ошибка 403).");
 
         QStringList expectedLogs;
         for (const char *rawLine : kProgressSequenceLines) {

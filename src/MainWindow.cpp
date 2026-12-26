@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QTimer>
 #include "CommandBuilder.h"
 
@@ -130,13 +131,34 @@ void MainWindow::saveConfig() {
         return;
     }
 
+    auto logSaveFailure = [&]() {
+        if (m_mainPanel) {
+            m_mainPanel->appendLog(
+                QStringLiteral("⚠  Не удалось сохранить настройки: %1")
+                    .arg(QDir::toNativeSeparators(finalPath)));
+        }
+    };
+
     const QFileInfo fi(finalPath);
     QDir parentDir = fi.dir();
     if (!parentDir.exists() && !parentDir.mkpath(QStringLiteral("."))) {
+        logSaveFailure();
         return;
     }
 
     QJsonObject obj;
+    {
+        QFile existing(finalPath);
+        if (existing.open(QFile::ReadOnly)) {
+            QJsonParseError parseErr;
+            const QJsonDocument existingDoc = QJsonDocument::fromJson(existing.readAll(), &parseErr);
+            existing.close();
+            if (parseErr.error == QJsonParseError::NoError && existingDoc.isObject()) {
+                obj = existingDoc.object();
+            }
+        }
+    }
+
     obj[QStringLiteral("output_dir")] = m_sidebar ? m_sidebar->savePath() : QString();
     obj[QStringLiteral("is_dark")] = m_isDark;
     obj[QStringLiteral("quality")] = m_mainPanel ? m_mainPanel->selectedQuality() : QStringLiteral("1080p");
@@ -145,16 +167,19 @@ void MainWindow::saveConfig() {
     QSaveFile saveFile(finalPath);
     if (!saveFile.open(QIODevice::WriteOnly)) {
         saveFile.cancelWriting();
+        logSaveFailure();
         return;
     }
 
     const qint64 written = saveFile.write(payload);
     if (written != payload.size()) {
         saveFile.cancelWriting();
+        logSaveFailure();
         return;
     }
 
     if (!saveFile.commit()) {
+        logSaveFailure();
         return;
     }
 }
@@ -229,6 +254,20 @@ void MainWindow::onStartDownload(DownloadMode mode) {
     QString timeEnd = m_mainPanel->timeEndText();
     QString outputDir = m_sidebar->savePath();
 
+    if (mode != DownloadMode::Thumbnail && m_mainPanel->isCropChecked()) {
+        QString cropErr;
+        if (timeStart.isEmpty() && timeEnd.isEmpty()) {
+            cropErr = QStringLiteral("⚠  Укажите время «От» или «До» для обрезки (либо отключите «Обрезку по времени»)");
+        } else {
+            CommandBuilder::validateCropTimestamps(timeStart, timeEnd, &cropErr);
+        }
+        if (!cropErr.isEmpty()) {
+            m_mainPanel->setStatus(cropErr);
+            m_mainPanel->appendLog(cropErr);
+            return;
+        }
+    }
+
     if (outputDir.isEmpty()) {
         outputDir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     }
@@ -238,6 +277,18 @@ void MainWindow::onStartDownload(DownloadMode mode) {
         m_mainPanel->setStatus("❌  Папка сохранения недоступна — выберите другую папку");
         m_mainPanel->appendLog(QString("❌  Не удалось создать или получить доступ к папке: %1").arg(outputDir));
         return;
+    }
+
+    const QStorageInfo storage(targetDir);
+    if (storage.isValid() && storage.isReady()) {
+        const qint64 avail = storage.bytesAvailable();
+        if (!CommandBuilder::hasEnoughDiskSpace(avail)) {
+            const QString msg = QStringLiteral("❌  Недостаточно свободного места на диске (%1 МБ доступно) — освободите место или выберите другой диск")
+                                    .arg(avail / (1024 * 1024));
+            m_mainPanel->setStatus(msg);
+            m_mainPanel->appendLog(msg);
+            return;
+        }
     }
 
     QStringList args = CommandBuilder::buildCommand(url, quality, mode, outputDir, customName, timeStart, timeEnd);
@@ -315,7 +366,7 @@ void MainWindow::onProgressUpdated(const ParsedProgress &progress) {
 }
 
 void MainWindow::onLogEmitted(const QString &rawLine) {
-    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[ThumbnailsConvertor]", "[EmbedThumbnail]", "Не найден Node.js или Deno", "❌", "⚠"};
+    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[ThumbnailsConvertor]", "[EmbedThumbnail]", "Не найден JS-рантайм", "Не найден Node.js или Deno", "❌", "⚠"};
     bool important = false;
     for (const QString &kw : keywords) {
         if (rawLine.contains(kw)) {

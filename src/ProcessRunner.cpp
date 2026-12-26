@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QThread>
+#include <QUrl>
 #include <windows.h>
 #include <tlhelp32.h>
 #include <string>
@@ -809,8 +810,8 @@ bool moveStagedFileNoOverwrite(const QString &stagedFile, const QString &outputD
 }
 
 static const QString kMissingJsRuntimeHint = QStringLiteral(
-    "Не найден Node.js или Deno: часть видео с YouTube может не скачаться (ошибка 403). "
-    "Установите Node.js с nodejs.org и перезапустите программу.");
+    "Не найден JS-рантайм (проверьте наличие tools\\qjs.exe в папке программы или установите Node.js / Deno): "
+    "часть видео с YouTube может не скачаться (ошибка 403).");
 
 } // namespace
 
@@ -1056,9 +1057,15 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     m_jsRuntimeHintEmitted = false;
     m_hasJsRuntimeForSession = args.contains(QStringLiteral("--js-runtimes")) || CommandBuilder::hasDetectedJsRuntime();
     m_sawYoutubeSession = false;
-    for (const QString &arg : args) {
-        if (arg.contains(QStringLiteral("youtube.com"), Qt::CaseInsensitive) ||
-            arg.contains(QStringLiteral("youtu.be"), Qt::CaseInsensitive)) {
+    for (int i = 1; i < args.size(); ++i) {
+        const QString &arg = args[i];
+        if (!arg.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive) &&
+            !arg.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+            continue;
+        }
+        const QString host = QUrl(arg).host().toLower();
+        if (host == QStringLiteral("youtube.com") || host.endsWith(QStringLiteral(".youtube.com")) ||
+            host == QStringLiteral("youtu.be") || host.endsWith(QStringLiteral(".youtu.be"))) {
             m_sawYoutubeSession = true;
             break;
         }

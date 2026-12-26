@@ -6,6 +6,8 @@
 #include <QStandardPaths>
 #include <QRegularExpression>
 #include <QUrl>
+#include <QUrlQuery>
+#include <cmath>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -34,9 +36,24 @@ QString resolveApplicationDir() {
 QString normalizeTargetUrl(const QString &url) {
     QString targetUrl = url.trimmed();
     if (isUrlHostInDomain(targetUrl, QStringLiteral("tiktok.com"))) {
-        const int qIdx = targetUrl.indexOf(QLatin1Char('?'));
-        if (qIdx != -1) {
-            targetUrl = targetUrl.left(qIdx);
+        QUrl parsed(targetUrl);
+        if (parsed.isValid() && parsed.hasQuery()) {
+            const QUrlQuery inQuery(parsed);
+            QUrlQuery keptQuery;
+            const auto items = inQuery.queryItems(QUrl::FullyEncoded);
+            for (const auto &pair : items) {
+                if (pair.first.compare(QStringLiteral("item_id"), Qt::CaseInsensitive) == 0 ||
+                    pair.first.compare(QStringLiteral("video_id"), Qt::CaseInsensitive) == 0 ||
+                    pair.first.compare(QStringLiteral("aweme_id"), Qt::CaseInsensitive) == 0) {
+                    keptQuery.addQueryItem(pair.first, pair.second);
+                }
+            }
+            if (keptQuery.isEmpty()) {
+                parsed.setQuery(QString());
+            } else {
+                parsed.setQuery(keptQuery);
+            }
+            targetUrl = parsed.toString(QUrl::FullyEncoded);
         }
     }
     return targetUrl;
@@ -128,23 +145,130 @@ int CommandBuilder::computeMaxStemLength(const QString &outputDir, int fixedSuff
     return qBound(kMinStemChars, budget, qMax(kMinStemChars, defaultCap));
 }
 
+bool CommandBuilder::hasEnoughDiskSpace(qint64 bytesAvailable, qint64 minRequiredBytes) {
+    if (bytesAvailable < 0) {
+        return true;
+    }
+    return bytesAvailable >= minRequiredBytes;
+}
+
+bool CommandBuilder::parseTimestampToSeconds(const QString &input, double &outSeconds, QString *outFormatted) {
+    const QString s = input.trimmed();
+    if (s.isEmpty()) {
+        return false;
+    }
+
+    if (!s.contains(QLatin1Char(':'))) {
+        static const QRegularExpression rxMinutes(QStringLiteral(R"(^\d+(?:\.\d+)?$)"));
+        if (!rxMinutes.match(s).hasMatch()) {
+            return false;
+        }
+        bool ok = false;
+        const double mins = s.toDouble(&ok);
+        if (!ok || !std::isfinite(mins) || mins < 0.0 || mins > 10080.0) {
+            return false;
+        }
+        outSeconds = mins * 60.0;
+        if (outFormatted) {
+            const double rounded = std::round(outSeconds);
+            if (std::abs(outSeconds - rounded) < 1e-4) {
+                const qint64 totalInt = static_cast<qint64>(rounded);
+                const int hh = static_cast<int>(totalInt / 3600);
+                const int mm = static_cast<int>((totalInt % 3600) / 60);
+                const int ss = static_cast<int>(totalInt % 60);
+                *outFormatted = QString::asprintf("%02d:%02d:%02d", hh, mm, ss);
+            } else {
+                const qint64 totalInt = static_cast<qint64>(std::floor(outSeconds));
+                const int hh = static_cast<int>(totalInt / 3600);
+                const int mm = static_cast<int>((totalInt % 3600) / 60);
+                const double secPart = outSeconds - static_cast<double>(hh * 3600 + mm * 60);
+                QString secStr = QString::asprintf("%06.3f", secPart);
+                while (secStr.endsWith(QLatin1Char('0')) && !secStr.endsWith(QStringLiteral(".0"))) {
+                    secStr.chop(1);
+                }
+                *outFormatted = QStringLiteral("%1:%2:%3")
+                    .arg(hh, 2, 10, QLatin1Char('0'))
+                    .arg(mm, 2, 10, QLatin1Char('0'))
+                    .arg(secStr);
+            }
+        }
+        return true;
+    }
+
+    static const QRegularExpression rxMMSS(QStringLiteral(R"(^(\d{1,2}):(\d{1,2}(?:\.\d{1,3})?)$)"));
+    QRegularExpressionMatch m = rxMMSS.match(s);
+    if (m.hasMatch()) {
+        const int mm = m.captured(1).toInt();
+        const double ss = m.captured(2).toDouble();
+        if (mm < 0 || mm >= 60 || !std::isfinite(ss) || ss < 0.0 || ss >= 60.0) {
+            return false;
+        }
+        outSeconds = static_cast<double>(mm) * 60.0 + ss;
+        if (outFormatted) {
+            *outFormatted = s;
+        }
+        return true;
+    }
+
+    static const QRegularExpression rxHHMMSS(QStringLiteral(R"(^(\d{1,3}):(\d{1,2}):(\d{1,2}(?:\.\d{1,3})?)$)"));
+    m = rxHHMMSS.match(s);
+    if (m.hasMatch()) {
+        const int hh = m.captured(1).toInt();
+        const int mm = m.captured(2).toInt();
+        const double ss = m.captured(3).toDouble();
+        if (hh < 0 || hh > 168 || mm < 0 || mm >= 60 || !std::isfinite(ss) || ss < 0.0 || ss >= 60.0) {
+            return false;
+        }
+        outSeconds = static_cast<double>(hh) * 3600.0 + static_cast<double>(mm) * 60.0 + ss;
+        if (outFormatted) {
+            *outFormatted = s;
+        }
+        return true;
+    }
+
+    return false;
+}
+
+bool CommandBuilder::validateCropTimestamps(const QString &timeStart, const QString &timeEnd, QString *errorMessage) {
+    const QString s = timeStart.trimmed();
+    const QString e = timeEnd.trimmed();
+    if (s.isEmpty() && e.isEmpty()) {
+        return true;
+    }
+
+    double startSec = 0.0;
+    if (!s.isEmpty() && !parseTimestampToSeconds(s, startSec)) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("⚠  Некорректное время «От» — укажите минуты (например 5) или чч:мм:сс (например 00:01:30)");
+        }
+        return false;
+    }
+
+    double endSec = -1.0;
+    if (!e.isEmpty() && !parseTimestampToSeconds(e, endSec)) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("⚠  Некорректное время «До» — укажите минуты (например 10) или чч:мм:сс (например 00:05:00)");
+        }
+        return false;
+    }
+
+    if (!e.isEmpty() && endSec <= startSec) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("⚠  Время окончания обрезки («До») должно быть больше времени начала («От»)");
+        }
+        return false;
+    }
+
+    return true;
+}
+
 QString CommandBuilder::formatTimestamp(const QString &input) {
-    QString trimmed = input.trimmed();
-    if (trimmed.isEmpty()) return QString();
-
-    if (trimmed.contains(':')) {
-        return trimmed;
+    double secs = 0.0;
+    QString formatted;
+    if (parseTimestampToSeconds(input, secs, &formatted)) {
+        return formatted;
     }
-
-    bool ok = false;
-    int minutes = trimmed.toInt(&ok);
-    if (ok && minutes >= 0) {
-        int hours = minutes / 60;
-        int mins = minutes % 60;
-        return QString::asprintf("%02d:%02d:00", hours, mins);
-    }
-
-    return trimmed;
+    return QString();
 }
 
 QString CommandBuilder::findYtDlpCmd() {
@@ -235,7 +359,7 @@ QString CommandBuilder::computeJobKey(
     const QString normQuality = normalizeQualityToken(quality);
 
     QString cropSpec;
-    if (mode != DownloadMode::Thumbnail) {
+    if (mode != DownloadMode::Thumbnail && validateCropTimestamps(timeStart, timeEnd)) {
         const QString formattedStart = formatTimestamp(timeStart);
         const QString formattedEnd = formatTimestamp(timeEnd);
         if (!formattedStart.isEmpty() || !formattedEnd.isEmpty()) {
@@ -320,21 +444,16 @@ QStringList CommandBuilder::buildCommand(
 
     QString cropSuffix;
     if (mode != DownloadMode::Thumbnail) {
-        // Time-cropping section handling
-        QString formattedStart = formatTimestamp(timeStart);
-        QString formattedEnd = formatTimestamp(timeEnd);
+        // Time-cropping section handling (only when timestamps are valid and end > start)
+        const bool cropValid = validateCropTimestamps(timeStart, timeEnd);
+        const QString formattedStart = cropValid ? formatTimestamp(timeStart) : QString();
+        const QString formattedEnd = cropValid ? formatTimestamp(timeEnd) : QString();
 
         if (!formattedStart.isEmpty() || !formattedEnd.isEmpty()) {
             QString startSpec = formattedStart.isEmpty() ? "00:00:00" : formattedStart;
             QString endSpec = formattedEnd.isEmpty() ? "inf" : formattedEnd;
             args << "--download-sections" << QString("*%1-%2").arg(startSpec, endSpec);
             args << "--force-keyframes-at-cuts";
-            if (mode == DownloadMode::Video) {
-                // Scope FFmpeg post-processor flags to Merger so video/crop flags do not leak
-                // into ThumbnailsConvertor or EmbedThumbnail.
-                args << "--postprocessor-args"
-                     << "Merger+ffmpeg:-avoid_negative_ts make_zero -fflags +genpts -async 1 -fps_mode cfr";
-            }
 
             // Build a Windows-safe range suffix so cropped downloads do not collide with full downloads.
             QString safeStart = startSpec;
@@ -354,19 +473,19 @@ QStringList CommandBuilder::buildCommand(
                 normalizedQuality.compare(QString::fromUtf8("Макс"), Qt::CaseInsensitive) == 0) {
                 args << "-f" << "bestvideo+bestaudio/best";
             } else if (normalizedQuality == "1080p") {
-                args << "-f" << "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best";
+                args << "-f" << "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best[height<=?1080]";
             } else if (normalizedQuality == "720p") {
-                args << "-f" << "bestvideo[height<=720]+bestaudio/best[height<=720]/best";
+                args << "-f" << "bestvideo[height<=720]+bestaudio/best[height<=720]/best[height<=?720]";
             } else if (normalizedQuality == "480p") {
-                args << "-f" << "bestvideo[height<=480]+bestaudio/best[height<=480]/best";
+                args << "-f" << "bestvideo[height<=480]+bestaudio/best[height<=480]/best[height<=?480]";
             } else if (normalizedQuality == "360p") {
-                args << "-f" << "bestvideo[height<=360]+bestaudio/best[height<=360]/best";
+                args << "-f" << "bestvideo[height<=360]+bestaudio/best[height<=360]/best[height<=?360]";
             } else {
                 args << "-f" << "bestvideo+bestaudio/best";
             }
             // Prioritize highest resolution within the selected height cap, then fps,
-            // direct protocols (https/DASH over fragmented-MP4 HLS to preserve video on crop), and bitrate.
-            args << "-S" << "res,fps,proto,br";
+            // direct protocols, MP4-compatible AAC (m4a) audio over Opus, and bitrate.
+            args << "-S" << "res,fps,proto,aext:m4a,br";
             args << "--merge-output-format" << "mp4";
         }
     }

@@ -17,8 +17,8 @@
 namespace {
 
 const QString kExpectedHint = QStringLiteral(
-    "Не найден Node.js или Deno: часть видео с YouTube может не скачаться (ошибка 403). "
-    "Установите Node.js с nodejs.org и перезапустите программу.");
+    "Не найден JS-рантайм (проверьте наличие tools\\qjs.exe в папке программы "
+    "или установите Node.js / Deno): часть видео с YouTube может не скачаться (ошибка 403).");
 
 struct ScopedPathEnv {
     QByteArray oldPath;
@@ -348,10 +348,10 @@ void testQualitySelectionArgs(const QString &outDir) {
         {"max",   "bestvideo+bestaudio/best"},
         {"MAX",   "bestvideo+bestaudio/best"},
         {"Макс",  "bestvideo+bestaudio/best"},
-        {"1080p", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"},
-        {"720p",  "bestvideo[height<=720]+bestaudio/best[height<=720]/best"},
-        {"480p",  "bestvideo[height<=480]+bestaudio/best[height<=480]/best"},
-        {"360p",  "bestvideo[height<=360]+bestaudio/best[height<=360]/best"},
+        {"1080p", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best[height<=?1080]"},
+        {"720p",  "bestvideo[height<=720]+bestaudio/best[height<=720]/best[height<=?720]"},
+        {"480p",  "bestvideo[height<=480]+bestaudio/best[height<=480]/best[height<=?480]"},
+        {"360p",  "bestvideo[height<=360]+bestaudio/best[height<=360]/best[height<=?360]"},
         {"",      "bestvideo+bestaudio/best"},
     };
 
@@ -375,15 +375,14 @@ void testQualitySelectionArgs(const QString &outDir) {
         const QStringList sortTokens = args[sIdx + 1].split(',', Qt::SkipEmptyParts);
         const int resIdx = sortTokens.indexOf(QStringLiteral("res"));
         const int fpsIdx = sortTokens.indexOf(QStringLiteral("fps"));
+        const int protoIdx = sortTokens.indexOf(QStringLiteral("proto"));
+        const int aextIdx = sortTokens.indexOf(QStringLiteral("aext:m4a"));
         const int brIdx = sortTokens.indexOf(QStringLiteral("br"));
-        TEST_ASSERT(resIdx >= 0,
-                    std::string("-S must include 'res' for quality ") + tc.option +
+        TEST_ASSERT(resIdx >= 0 && fpsIdx >= 0 && protoIdx >= 0 && aextIdx >= 0 && brIdx >= 0,
+                    std::string("-S must include res,fps,proto,aext:m4a,br for quality ") + tc.option +
                     ": got " + args[sIdx + 1].toStdString());
-        TEST_ASSERT(fpsIdx >= 0 && resIdx < fpsIdx,
-                    std::string("-S must rank 'res' before 'fps' for quality ") + tc.option +
-                    ": got " + args[sIdx + 1].toStdString());
-        TEST_ASSERT(brIdx >= 0 && fpsIdx < brIdx,
-                    std::string("-S must rank 'fps' before 'br' for quality ") + tc.option +
+        TEST_ASSERT(resIdx < fpsIdx && fpsIdx < protoIdx && protoIdx < aextIdx && aextIdx < brIdx,
+                    std::string("-S must rank res < fps < proto < aext:m4a < br for quality ") + tc.option +
                     ": got " + args[sIdx + 1].toStdString());
     }
 
@@ -546,8 +545,8 @@ void testCropPreservesVideoStreamArgs(const QString &outDir) {
         QStringLiteral("00:00:05"), QStringLiteral("00:00:15"));
     const int tsIdx = twitchCrop.indexOf(QStringLiteral("-S"));
     TEST_ASSERT(tsIdx >= 0 && tsIdx + 1 < twitchCrop.size() &&
-                twitchCrop[tsIdx + 1] == QStringLiteral("res,fps,proto,br"),
-                "Twitch video crop must use -S res,fps,proto,br");
+                twitchCrop[tsIdx + 1] == QStringLiteral("res,fps,proto,aext:m4a,br"),
+                "Twitch video crop must use -S res,fps,proto,aext:m4a,br");
 
     // 3. MP3 cover art flags remain intact for non-TikTok audio (full and cropped).
     for (bool cropped : {false, true}) {
@@ -602,8 +601,8 @@ void testMaxQualityAndConditionalHeightTemplate(const QString &outDir) {
 
             const int sIdx = args.indexOf(QStringLiteral("-S"));
             TEST_ASSERT(sIdx >= 0 && sIdx + 1 < args.size() &&
-                        args[sIdx + 1] == QStringLiteral("res,fps,proto,br"),
-                        "max quality must use -S res,fps,proto,br");
+                        args[sIdx + 1] == QStringLiteral("res,fps,proto,aext:m4a,br"),
+                        "max quality must use -S res,fps,proto,aext:m4a,br");
 
             const int mIdx = args.indexOf(QStringLiteral("--merge-output-format"));
             TEST_ASSERT(mIdx >= 0 && mIdx + 1 < args.size() &&
@@ -747,19 +746,12 @@ void testTitleLengthCapForMaxPath(const QString &outDir) {
 void testPostprocessorArgsScopedToMerger(const QString &outDir) {
     const QString url = QStringLiteral("https://example.com/watch?v=cropcheck");
 
-    // 1. Cropped Video scopes --postprocessor-args to Merger+ffmpeg so flags do not leak
-    //    into ThumbnailsConvertor or EmbedThumbnail.
+    // 1. Cropped Video must NOT pass dead Merger+ffmpeg or unscoped ffmpeg: --postprocessor-args (F-07a).
     const QStringList croppedVideoArgs = CommandBuilder::buildCommand(
         url, QStringLiteral("1080p"), DownloadMode::Video, outDir, QString(),
         QStringLiteral("00:00:10"), QStringLiteral("00:00:20"));
-    const int ppaIdx = croppedVideoArgs.indexOf(QStringLiteral("--postprocessor-args"));
-    TEST_ASSERT(ppaIdx >= 0 && ppaIdx + 1 < croppedVideoArgs.size(),
-                "cropped video must include --postprocessor-args");
-    const QString ppaVal = croppedVideoArgs[ppaIdx + 1];
-    TEST_ASSERT(ppaVal == QStringLiteral("Merger+ffmpeg:-avoid_negative_ts make_zero -fflags +genpts -async 1 -fps_mode cfr"),
-                "cropped video --postprocessor-args must be scoped to Merger+ffmpeg: got " + ppaVal.toStdString());
-    TEST_ASSERT(!ppaVal.startsWith(QStringLiteral("ffmpeg:")),
-                "unscoped ffmpeg: postprocessor-args must not be used: got " + ppaVal.toStdString());
+    TEST_ASSERT(!croppedVideoArgs.contains(QStringLiteral("--postprocessor-args")),
+                "cropped video must not pass dead Merger+ffmpeg --postprocessor-args");
 
     // 2. Non-cropped Video, cropped Audio, and Thumbnail must not pass video --postprocessor-args.
     const QStringList fullVideoArgs = CommandBuilder::buildCommand(
@@ -777,6 +769,48 @@ void testPostprocessorArgsScopedToMerger(const QString &outDir) {
         url, QStringLiteral("max"), DownloadMode::Thumbnail, outDir);
     TEST_ASSERT(!thumbArgs.contains(QStringLiteral("--postprocessor-args")),
                 "thumbnail mode must not pass --postprocessor-args");
+}
+
+void testTimestampValidationAndDiskSpaceGuard() {
+    double sec = -1.0;
+    QString formatted;
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("5"), sec, &formatted) &&
+                sec == 300.0 && formatted == QStringLiteral("00:05:00"),
+                "minutes '5' must parse to 300s / 00:05:00");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("1.5"), sec, &formatted) &&
+                sec == 90.0 && formatted == QStringLiteral("00:01:30"),
+                "fractional minutes '1.5' must parse to 90s / 00:01:30");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("00:10"), sec, &formatted) &&
+                sec == 10.0 && formatted == QStringLiteral("00:10"),
+                "MM:SS '00:10' must parse to 10s / 00:10");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("01:02:03.5"), sec, &formatted) &&
+                sec == 3723.5 && formatted == QStringLiteral("01:02:03.5"),
+                "HH:MM:SS.ms '01:02:03.5' must parse to 3723.5s / 01:02:03.5");
+
+    for (const QString &bad : {QStringLiteral("5m"), QStringLiteral("abc"), QStringLiteral("00:99"),
+                               QStringLiteral("1:60:00"), QStringLiteral("-5"), QStringLiteral("1:2:3:4")}) {
+        TEST_ASSERT(!CommandBuilder::parseTimestampToSeconds(bad, sec),
+                    "invalid timestamp must be rejected: " + bad.toStdString());
+        TEST_ASSERT(CommandBuilder::formatTimestamp(bad).isEmpty(),
+                    "formatTimestamp must return empty for invalid input: " + bad.toStdString());
+    }
+
+    QString err;
+    TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("00:01"), QStringLiteral("00:04"), &err) &&
+                err.isEmpty(), "valid range 00:01..00:04 must pass");
+    TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("00:04"), QStringLiteral("00:01"), &err) &&
+                !err.isEmpty(), "reversed range 00:04..00:01 must fail");
+    TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("00:05"), QStringLiteral("00:05"), &err) &&
+                !err.isEmpty(), "equal range 00:05..00:05 must fail");
+    TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("5m"), QString(), &err) &&
+                !err.isEmpty(), "invalid start '5m' must fail");
+
+    // Disk space guard (F-09): negative bytesAvailable (unknown on network/virtual FS) must NOT block.
+    TEST_ASSERT(CommandBuilder::hasEnoughDiskSpace(-1), "bytesAvailable < 0 must not block");
+    TEST_ASSERT(!CommandBuilder::hasEnoughDiskSpace(0), "0 bytes available must block");
+    TEST_ASSERT(!CommandBuilder::hasEnoughDiskSpace(10LL * 1024 * 1024), "10 MiB available must block");
+    TEST_ASSERT(CommandBuilder::hasEnoughDiskSpace(CommandBuilder::kMinFreeDiskBytes),
+                "kMinFreeDiskBytes available must pass");
 }
 
 void testH1SafetyCommandArgs(const QString &outDir) {
@@ -854,6 +888,7 @@ int main(int argc, char *argv[]) {
         testHostBasedPlatformDetection(tempDir.path());
         testTitleLengthCapForMaxPath(tempDir.path());
         testPostprocessorArgsScopedToMerger(tempDir.path());
+        testTimestampValidationAndDiskSpaceGuard();
         testH1SafetyCommandArgs(tempDir.path());
 
         if (argc >= 2) {

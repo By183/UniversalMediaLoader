@@ -64,6 +64,26 @@ set_tests_properties(H2Ui PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
+add_executable(TestH3CommandAndCap
+    test_h3_command_and_cap.cpp
+    ../src/MainWindow.cpp
+    ../src/SidebarWidget.cpp
+    ../src/ToggleSwitch.cpp
+    ../src/MainPanel.cpp
+    ../include/MainWindow.h
+    ../include/SidebarWidget.h
+    ../include/ToggleSwitch.h
+    ../include/MainPanel.h
+    ../resources/resources.qrc
+)
+target_link_libraries(TestH3CommandAndCap PRIVATE UmlCore Qt6::Widgets Qt6::Network)
+add_dependencies(TestH3CommandAndCap FakeYtDlp)
+add_test(NAME H3CommandAndCap COMMAND TestH3CommandAndCap $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(H3CommandAndCap PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
 add_executable(TestProgressPassthrough test_progress_passthrough.cpp)
 target_link_libraries(TestProgressPassthrough PRIVATE UmlCore)
 add_dependencies(TestProgressPassthrough FakeYtDlp)
@@ -225,6 +245,7 @@ if(MSVC)
     target_compile_options(TestH1FileSafety PRIVATE /utf-8)
     target_compile_options(TestH2ProcessLifecycle PRIVATE /utf-8)
     target_compile_options(TestH2Ui PRIVATE /utf-8)
+    target_compile_options(TestH3CommandAndCap PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
     target_compile_options(TestProgressMonotonicity PRIVATE /utf-8)
     target_compile_options(TestProgressFixtures PRIVATE /utf-8)

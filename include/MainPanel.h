@@ -25,6 +25,7 @@ public:
     void setSelectedQuality(const QString &quality);
     QString timeStartText() const;
     QString timeEndText() const;
+    bool isCropChecked() const { return m_cropCheckBox && m_cropCheckBox->isChecked(); }
     void setCropTime(const QString &start, const QString &end);
 
     void setStatus(const QString &status);

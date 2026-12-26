@@ -476,6 +476,12 @@ int runScenario(const std::wstring &scenario, const std::wstring &origDir,
         return 1;
     }
 
+    if (scenario == L"generic-403-no-youtube") {
+        emitLine("[generic] Extracting URL: https://cdn.example.com/clip.mp4");
+        emitLine("ERROR: unable to download video data: HTTP Error 403: Forbidden");
+        return 1;
+    }
+
     // ---- Stage H1 offline scenarios -----------------------------------------
 
     if (scenario == L"h1-mp3-name") {
