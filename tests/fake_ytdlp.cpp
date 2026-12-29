@@ -63,6 +63,83 @@ void createFile(const std::wstring &path, const char *content) {
     CloseHandle(h);
 }
 
+void createBinaryFile(const std::wstring &path, const unsigned char *data, size_t len) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    DWORD written = 0;
+    WriteFile(h, data, static_cast<DWORD>(len), &written, nullptr);
+    CloseHandle(h);
+}
+
+constexpr unsigned char kValid2x2Jpg[] = {
+    0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x60,
+    0x00, 0x60, 0x00, 0x00, 0xFF, 0xDB, 0x00, 0x43, 0x00, 0x03, 0x02, 0x02, 0x03, 0x02, 0x02, 0x03,
+    0x03, 0x03, 0x03, 0x04, 0x03, 0x03, 0x04, 0x05, 0x08, 0x05, 0x05, 0x04, 0x04, 0x05, 0x0A, 0x07,
+    0x07, 0x06, 0x08, 0x0C, 0x0A, 0x0C, 0x0C, 0x0B, 0x0A, 0x0B, 0x0B, 0x0D, 0x0E, 0x12, 0x10, 0x0D,
+    0x0E, 0x11, 0x0E, 0x0B, 0x0B, 0x10, 0x16, 0x10, 0x11, 0x13, 0x14, 0x15, 0x15, 0x15, 0x0C, 0x0F,
+    0x17, 0x18, 0x16, 0x14, 0x18, 0x12, 0x14, 0x15, 0x14, 0xFF, 0xDB, 0x00, 0x43, 0x01, 0x03, 0x04,
+    0x04, 0x05, 0x04, 0x05, 0x09, 0x05, 0x05, 0x09, 0x14, 0x0D, 0x0B, 0x0D, 0x14, 0x14, 0x14, 0x14,
+    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
+    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
+    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0xFF, 0xC0,
+    0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x02, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11,
+    0x01, 0xFF, 0xC4, 0x00, 0x1F, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09,
+    0x0A, 0x0B, 0xFF, 0xC4, 0x00, 0xB5, 0x10, 0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05,
+    0x05, 0x04, 0x04, 0x00, 0x00, 0x01, 0x7D, 0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21,
+    0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08, 0x23,
+    0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16, 0x17,
+    0x18, 0x19, 0x1A, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A,
+    0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A,
+    0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A,
+    0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99,
+    0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7,
+    0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5,
+    0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF1,
+    0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFF, 0xC4, 0x00, 0x1F, 0x01, 0x00, 0x03,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0xFF, 0xC4, 0x00, 0xB5, 0x11, 0x00,
+    0x02, 0x01, 0x02, 0x04, 0x04, 0x03, 0x04, 0x07, 0x05, 0x04, 0x04, 0x00, 0x01, 0x02, 0x77, 0x00,
+    0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13,
+    0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33, 0x52, 0xF0, 0x15,
+    0x62, 0x72, 0xD1, 0x0A, 0x16, 0x24, 0x34, 0xE1, 0x25, 0xF1, 0x17, 0x18, 0x19, 0x1A, 0x26, 0x27,
+    0x28, 0x29, 0x2A, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+    0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+    0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
+    0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6,
+    0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4,
+    0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE2,
+    0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9,
+    0xFA, 0xFF, 0xDA, 0x00, 0x0C, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3F, 0x00, 0xFC,
+    0xB0, 0xBD, 0xBD, 0xB8, 0xD4, 0x6F, 0x27, 0xBB, 0xBB, 0x9E, 0x5B, 0xAB, 0xA9, 0xE4, 0x69, 0x66,
+    0x9E, 0x67, 0x2E, 0xF2, 0x3B, 0x1C, 0xB3, 0x33, 0x1E, 0x49, 0x24, 0x92, 0x49, 0xEB, 0x45, 0x14,
+    0x56, 0x95, 0x7E, 0x39, 0x7A, 0xB2, 0x21, 0xF0, 0xA3, 0xFF, 0xD9
+};
+
+constexpr unsigned char kValid2x2Webp[] = {
+    0x52, 0x49, 0x46, 0x46, 0x0E, 0x01, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+    0x02, 0x01, 0x00, 0x00, 0xF0, 0x05, 0x00, 0x9D, 0x01, 0x2A, 0x10, 0x00, 0x10, 0x00, 0x02, 0x00,
+    0x34, 0x25, 0xB0, 0x02, 0x74, 0x72, 0x00, 0xFB, 0x66, 0xB9, 0x49, 0xFD, 0x66, 0xDF, 0x55, 0xE0,
+    0x00, 0xE9, 0x18, 0xFD, 0x55, 0xFF, 0x55, 0xEA, 0xC7, 0x72, 0x02, 0xB8, 0x05, 0x46, 0xDC, 0xD1,
+    0x37, 0xC0, 0x3F, 0x50, 0x0B, 0x67, 0x99, 0x32, 0xDE, 0xBB, 0xC0, 0x00, 0x00, 0xFE, 0xF9, 0x67,
+    0xE2, 0x78, 0xB7, 0x28, 0x7F, 0x96, 0x5E, 0x6F, 0x52, 0xE6, 0xC1, 0x36, 0x72, 0x82, 0xDE, 0x1F,
+    0x93, 0x44, 0x2F, 0x1D, 0xDC, 0xE9, 0x53, 0xF4, 0x73, 0x07, 0x30, 0xF7, 0xB9, 0x8C, 0xC1, 0x38,
+    0x1C, 0xD7, 0x9C, 0x6C, 0x6B, 0xDF, 0x24, 0xCE, 0x58, 0x22, 0xF1, 0xF4, 0xBE, 0x2D, 0xF0, 0xEB,
+    0x9F, 0xFE, 0xFF, 0xCC, 0xEA, 0xA1, 0x38, 0xF9, 0xBB, 0x9F, 0x41, 0x5D, 0x49, 0xF3, 0xFE, 0xBF,
+    0xEC, 0x66, 0xCC, 0x4C, 0x37, 0xF4, 0x1D, 0x53, 0x5A, 0xD1, 0x17, 0x8E, 0x28, 0xEE, 0xAC, 0x53,
+    0xDC, 0xF6, 0x00, 0xDC, 0x6B, 0x4E, 0xAC, 0xF9, 0xC4, 0xCF, 0x80, 0x67, 0xA9, 0xC8, 0x71, 0x09,
+    0x29, 0xE6, 0xFC, 0xC4, 0x0A, 0x8B, 0x10, 0x3C, 0x64, 0xBB, 0xFF, 0xC7, 0x67, 0xEF, 0x4E, 0x5D,
+    0x5A, 0xEB, 0x75, 0x98, 0x9F, 0xFC, 0xC8, 0x6D, 0xFA, 0x19, 0x6C, 0xD7, 0x8F, 0x68, 0x91, 0x9B,
+    0xF8, 0xC4, 0xE6, 0x47, 0xF5, 0xAF, 0x22, 0x75, 0xF2, 0xCF, 0xF7, 0x97, 0x07, 0x4B, 0xF8, 0xC4,
+    0x70, 0x76, 0x3F, 0x2F, 0x7A, 0x76, 0x8C, 0xA7, 0xD7, 0x45, 0xFC, 0xFF, 0xBA, 0x9D, 0x71, 0x5F,
+    0xE6, 0x9B, 0x6F, 0x41, 0xEF, 0x33, 0xD9, 0xC2, 0x77, 0xF5, 0xE5, 0x07, 0xF5, 0xCA, 0xA0, 0xDB,
+    0xFF, 0xD1, 0xAD, 0x71, 0x2E, 0xFA, 0x52, 0x6D, 0xA3, 0x16, 0xE2, 0x99, 0xFF, 0xA3, 0xD3, 0x45,
+    0x6E, 0xAA, 0xE2, 0xBA, 0x00, 0x00
+};
+
 void appendUtf8Line(const std::wstring &path, const std::string &line) {
     if (path.empty()) return;
     HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -187,6 +264,8 @@ struct ParsedFlags {
     std::wstring printSpec;
     std::wstring doneFile;
     std::wstring archiveFile;
+    std::wstring outTemplate;
+    std::wstring downloadSections;
     bool skipDownload = false;
 };
 
@@ -211,6 +290,20 @@ void recordFinishedOutput(const ParsedFlags &flags,
     }
     if (!flags.archiveFile.empty() && !archiveKey.empty() && !flags.skipDownload) {
         appendUtf8Line(flags.archiveFile, archiveKey);
+    }
+}
+
+void recordFinishedOutputWithDuration(const ParsedFlags &flags,
+                                      const std::wstring &finalPath,
+                                      const std::string &durationStr) {
+    if (!flags.doneFile.empty()) {
+        if (flags.printSpec.find(L"duration") != std::wstring::npos) {
+            appendUtf8Line(flags.doneFile, durationStr + "\t" + toUtf8(finalPath));
+            emitLine("[info] Writing '%(duration)s\\t%(filepath)s' to: " + toUtf8(flags.doneFile));
+        } else {
+            appendUtf8Line(flags.doneFile, toUtf8(finalPath));
+            emitLine("[info] Writing '%(filepath)s' to: " + toUtf8(flags.doneFile));
+        }
     }
 }
 
@@ -508,7 +601,7 @@ int runScenario(const std::wstring &scenario, const std::wstring &origDir,
         emitLine("[info] Writing video thumbnail 0 to: " + pathArg(dir, L"name_preview.png"));
         createFile(joinPath(dir, L"name_preview.png"), "staged png");
         emitLine("[ThumbnailsConvertor] Converting thumbnail \"" + pathArg(dir, L"name_preview.png") + "\" to jpg");
-        createFile(joinPath(dir, L"name_preview.jpg"), "staged jpg preview");
+        createBinaryFile(joinPath(dir, L"name_preview.jpg"), kValid2x2Jpg, sizeof(kValid2x2Jpg));
         removeFile(joinPath(dir, L"name_preview.png"));
         recordFinishedOutput(flags, joinPath(dir, L"name_preview.jpg"), "fake prev1");
         return 0;
@@ -637,11 +730,324 @@ int runScenario(const std::wstring &scenario, const std::wstring &origDir,
     if (scenario == L"h1-thumb-na-id-archive") {
         emitLine("[download] Downloading item 1 of 2");
         emitLine("[info] Writing video thumbnail 0 to: " + pathArg(dir, L"p1_preview.jpg"));
-        createFile(joinPath(dir, L"p1_preview.jpg"), "thumb 1 bytes");
+        createBinaryFile(joinPath(dir, L"p1_preview.jpg"), kValid2x2Jpg, sizeof(kValid2x2Jpg));
         recordFinishedOutput(flags, joinPath(dir, L"p1_preview.jpg"), "youtube aB3NA9kLmPq");
         emitLine("[download] Downloading item 2 of 2");
         emitErrLine("ERROR: simulated item 2 thumbnail error");
         return 1;
+    }
+
+    // ---- Stage H3-2 offline trim validation & fallback scenarios ------------
+
+    if (scenario == L"h3-trim-empty-streams") {
+        reportDownload(dir, L"trimmed.mp4");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_EMPTY_STREAMS");
+        recordFinishedOutput(flags, joinPath(dir, L"trimmed.mp4"));
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-attached-pic-only") {
+        reportDownload(dir, L"trimmed.mp4");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_ATTACHED_PIC_ONLY");
+        recordFinishedOutput(flags, joinPath(dir, L"trimmed.mp4"));
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-wrong-duration") {
+        reportDownload(dir, L"trimmed.mp4");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_LONG_DURATION_60S");
+        recordFinishedOutput(flags, joinPath(dir, L"trimmed.mp4"));
+        return 0;
+    }
+
+    if (scenario == L"h3-thumb-corrupt-jpg") {
+        emitLine("[info] Writing video thumbnail 0 to: " + pathArg(dir, L"bad_preview.jpg"));
+        createFile(joinPath(dir, L"bad_preview.jpg"), "NOT_A_VALID_JPEG_CORRUPT_DATA");
+        recordFinishedOutput(flags, joinPath(dir, L"bad_preview.jpg"), "fake badthumb");
+        return 0;
+    }
+
+    if (scenario == L"h3-thumb-valid-jpg") {
+        emitLine("[info] Writing video thumbnail 0 to: " + pathArg(dir, L"ok_preview.jpg"));
+        createBinaryFile(joinPath(dir, L"ok_preview.jpg"), kValid2x2Jpg, sizeof(kValid2x2Jpg));
+        recordFinishedOutput(flags, joinPath(dir, L"ok_preview.jpg"), "fake okjpg");
+        return 0;
+    }
+
+    if (scenario == L"h3-thumb-valid-webp") {
+        emitLine("[info] Writing video thumbnail 0 to: " + pathArg(dir, L"ok_preview.webp"));
+        createBinaryFile(joinPath(dir, L"ok_preview.webp"), kValid2x2Webp, sizeof(kValid2x2Webp));
+        recordFinishedOutput(flags, joinPath(dir, L"ok_preview.webp"), "fake okwebp");
+        return 0;
+    }
+
+    if (scenario == L"h3-thumb-corrupt-webp") {
+        emitLine("[info] Writing video thumbnail 0 to: " + pathArg(dir, L"bad_preview.webp"));
+        // Valid RIFF..WEBPVP8 header length, but corrupted VP8 bitstream inside!
+        unsigned char badWebp[64] = {
+            'R', 'I', 'F', 'F', 56, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', ' ',
+            44, 0, 0, 0, 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0xFF, 0xFF
+        };
+        createBinaryFile(joinPath(dir, L"bad_preview.webp"), badWebp, sizeof(badWebp));
+        recordFinishedOutput(flags, joinPath(dir, L"bad_preview.webp"), "fake badwebp");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-valid-3s") {
+        reportDownload(dir, L"trimmed.mp4");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_VALID_3S_VIDEO");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "10.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-hang-ffprobe") {
+        reportDownload(dir, L"trimmed.mp4");
+        const std::string payload = marker.empty()
+            ? std::string("FAKE_FFPROBE_SLEEP_FOREVER")
+            : (std::string("FAKE_FFPROBE_SLEEP_PID:") + toUtf8(marker));
+        createFile(joinPath(dir, L"trimmed.mp4"), payload.c_str());
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "10.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-truncated-1s-of-20s") {
+        reportDownload(dir, L"trimmed.mp4");
+        emitErrLine("  Duration: 00:00:20.00, start: 0.000000, bitrate: 500 kb/s");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_SHORT_1_2S_VIDEO");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "20.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-end-inf-truncated") {
+        reportDownload(dir, L"trimmed.mp4");
+        emitErrLine("  Duration: 00:00:10.00, start: 0.000000, bitrate: 500 kb/s");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_SHORT_1_2S_VIDEO");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "10.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-end-inf-valid") {
+        reportDownload(dir, L"trimmed.mp4");
+        emitErrLine("  Duration: 00:00:10.00, start: 0.000000, bitrate: 500 kb/s");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_VALID_8S_VIDEO");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "10.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-beyond-source-valid") {
+        reportDownload(dir, L"trimmed.mp4");
+        emitErrLine("  Duration: 00:00:08.00, start: 0.000000, bitrate: 500 kb/s");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_VALID_6S_VIDEO");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "8.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-beyond-source-truncated") {
+        reportDownload(dir, L"trimmed.mp4");
+        emitErrLine("  Duration: 00:00:08.00, start: 0.000000, bitrate: 500 kb/s");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_SHORT_1_2S_VIDEO");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "8.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-missing-duration") {
+        reportDownload(dir, L"trimmed.mp4");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_MISSING_DURATION_VALID_VIDEO");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "10.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-ffprobe-locked-corrupt-name") {
+        reportDownload(dir, L"corrupt_clip.mp4");
+        createFile(joinPath(dir, L"corrupt_clip.mp4"), "FAKE_FFPROBE_EXIT1_PERMISSION_DENIED");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"corrupt_clip.mp4"), "10.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-ffprobe-unknown-err") {
+        reportDownload(dir, L"trimmed.mp4");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_EXIT1_UNKNOWN_ERROR");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "10.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-trim-ffprobe-corrupt-moov") {
+        reportDownload(dir, L"trimmed.mp4");
+        createFile(joinPath(dir, L"trimmed.mp4"), "FAKE_FFPROBE_EXIT1_MOOV_NOT_FOUND");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"trimmed.mp4"), "10.0");
+        return 0;
+    }
+
+    if (scenario == L"h3-crop-playlist-cancel") {
+        emitLine("[download] Downloading item 1 of 2");
+        reportDownload(dir, L"pl_1.mp4");
+        createFile(joinPath(dir, L"pl_1.mp4"), "FAKE_FFPROBE_SLEEP_FOREVER");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"pl_1.mp4"), "10.0");
+        emitLine("[download] Downloading item 2 of 2");
+        reportDownload(dir, L"pl_2.mp4");
+        createFile(joinPath(dir, L"pl_2.mp4.part"), "PARTIAL_ITEM_2_BYTES");
+        createFile(joinPath(dir, L"pl_2.mp4.ytdl"), "{\"downloader\":{}}");
+        createFile(joinPath(dir, L"pl_2.temp.mp4"), "POSTPROC_TEMP_BYTES");
+        emitLine("FAKE_CROP_PLAYLIST_ITEM2: READY");
+        sleepForever();
+    }
+
+    if (scenario == L"h3-crop-unannounced-done-cancel") {
+        reportDownload(dir, L"finished_quiet.mp4");
+        const std::wstring finishedPath = joinPath(dir, L"finished_quiet.mp4");
+        createFile(finishedPath, "FINISHED_QUIET_TRIM");
+        if (!flags.doneFile.empty()) {
+            appendUtf8Line(flags.doneFile, "10.0\t" + toUtf8(finishedPath));
+        }
+        createFile(joinPath(dir, L"in_progress.mp4.part"), "PARTIAL_BYTES");
+        emitLine("FAKE_CROP_QUIET_DONE: READY");
+        sleepForever();
+    }
+
+    if (scenario == L"h3-crop-tricky-temp-name-cancel") {
+        emitLine("[download] Downloading item 1 of 2");
+        reportDownload(dir, L"x.temp.mp4");
+        createFile(joinPath(dir, L"x.temp.mp4"), "FAKE_FFPROBE_SLEEP_FOREVER");
+        recordFinishedOutputWithDuration(flags, joinPath(dir, L"x.temp.mp4"), "10.0");
+        emitLine("[download] Downloading item 2 of 2");
+        reportDownload(dir, L"y.mp4");
+        createFile(joinPath(dir, L"y.temp.mp4"), "UNFINISHED_POSTPROC_TEMP");
+        createFile(joinPath(dir, L"y.part-Frag1"), "UNFINISHED_FRAG");
+        createFile(joinPath(dir, L"y.mp4.part"), "PARTIAL_Y");
+        emitLine("FAKE_CROP_TRICKY_CANCEL: READY");
+        sleepForever();
+    }
+
+    if (scenario.rfind(L"http://127.0.0.1:", 0) == 0 &&
+        scenario.find(L"/norange_fake_disk_head.mp4") != std::wstring::npos) {
+        if (!flags.downloadSections.empty()) {
+            emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+            reportDownload(dir, L"clip.mp4");
+            createFile(joinPath(dir, L"clip.mp4.part"), "");
+            emitErrLine("ERROR: ffmpeg exited with code 3199971767");
+            return 1;
+        }
+        createFile(joinPath(origDir, L"step2a_unexpected_started.flag"), "unexpected");
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4"), "FULL_MP4_SOURCE");
+        recordFinishedOutput(flags, joinPath(dir, L"_umlsrc_clip.mp4"));
+        return 0;
+    }
+
+    auto isDirectScenarioUrl = [&](const wchar_t *suffix) -> bool {
+        if (scenario.rfind(L"http://127.0.0.1", 0) != 0) return false;
+        const std::wstring sfx(suffix);
+        return scenario.size() >= sfx.size() &&
+               scenario.compare(scenario.size() - sfx.size(), sfx.size(), sfx) == 0;
+    };
+
+    if (isDirectScenarioUrl(L"/direct/norange_disk_progress_overflow.mp4")) {
+        if (!flags.downloadSections.empty()) {
+            emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+            reportDownload(dir, L"clip.mp4");
+            createFile(joinPath(dir, L"clip.mp4.part"), "");
+            emitErrLine("ERROR: ffmpeg exited with code 3199971767");
+            return 1;
+        }
+        const std::string bigPart(4096, 'P');
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4.part"), bigPart.c_str());
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4.ytdl"), "{\"downloader\":{}}");
+        emitLine("[download] Destination: " + pathArg(dir, L"_umlsrc_clip.mp4"));
+        emitLine("[download]   1.0% of 999999.00GiB at 10.00MiB/s ETA 99:99");
+        Sleep(3000);
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4"), "FULL_MP4_SOURCE");
+        recordFinishedOutput(flags, joinPath(dir, L"_umlsrc_clip.mp4"));
+        return 0;
+    }
+
+    if (isDirectScenarioUrl(L"/direct/norange_fail_step2a_part.mp4")) {
+        if (!flags.downloadSections.empty()) {
+            emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+            reportDownload(dir, L"clip.mp4");
+            createFile(joinPath(dir, L"clip.mp4.part"), "");
+            emitErrLine("ERROR: ffmpeg exited with code 3199971767");
+            return 1;
+        }
+        const std::string bigPart(4096, 'X');
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4.part"), bigPart.c_str());
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4.ytdl"), "{\"downloader\":{}}");
+        emitLine("[download] Destination: " + pathArg(dir, L"_umlsrc_clip.mp4"));
+        emitErrLine("ERROR: simulated connection drop mid Step 2a");
+        return 1;
+    }
+
+    if (isDirectScenarioUrl(L"/direct/norange_fail_step2b_ffmpeg.mp4")) {
+        if (!flags.downloadSections.empty()) {
+            emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+            reportDownload(dir, L"clip.mp4");
+            createFile(joinPath(dir, L"clip.mp4.part"), "");
+            emitErrLine("ERROR: ffmpeg exited with code 3199971767");
+            return 1;
+        }
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4"), "FAIL_STEP2B_AFTER_PARTIAL");
+        recordFinishedOutput(flags, joinPath(dir, L"_umlsrc_clip.mp4"));
+        return 0;
+    }
+
+    if (isDirectScenarioUrl(L"/direct/norange_cancel_step2a_with_part.mp4")) {
+        if (!flags.downloadSections.empty()) {
+            emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+            reportDownload(dir, L"clip.mp4");
+            createFile(joinPath(dir, L"clip.mp4.part"), "");
+            emitErrLine("ERROR: ffmpeg exited with code 3199971767");
+            return 1;
+        }
+        const std::string bigPart(4096, 'C');
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4.part"), bigPart.c_str());
+        createFile(joinPath(dir, L"_umlsrc_clip.mp4.ytdl"), "{\"downloader\":{}}");
+        emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+        emitLine("FAKE_YTDLP_STEP2A_PART: READY");
+        sleepForever();
+    }
+
+    if (scenario == L"https://www.youtube.com/watch?v=h3_no_fallback") {
+        if (!flags.downloadSections.empty()) {
+            emitLine("[youtube] Extracting URL: https://www.youtube.com/watch?v=h3_no_fallback");
+            emitErrLine("ERROR: ffmpeg exited with code 3199971767");
+            return 1;
+        }
+        createFile(joinPath(origDir, L"youtube_unexpected_fallback.flag"), "unexpected");
+        return 0;
+    }
+
+    if (isDirectScenarioUrl(L"/direct/http403.mp4")) {
+        if (!flags.downloadSections.empty()) {
+            emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+            emitErrLine("ERROR: unable to download video data: HTTP Error 403: Forbidden");
+            return 1;
+        }
+        createFile(joinPath(origDir, L"http403_unexpected_fallback.flag"), "unexpected");
+        return 0;
+    }
+
+    if (isDirectScenarioUrl(L"/direct/norange_ok.mp4") ||
+        isDirectScenarioUrl(L"/direct/norange_cancel_step2a.mp4") ||
+        isDirectScenarioUrl(L"/direct/norange_cancel_step2b.mp4")) {
+        if (!flags.downloadSections.empty()) {
+            emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+            reportDownload(dir, L"clip.mp4");
+            createFile(joinPath(dir, L"clip.mp4.part"), "");
+            emitErrLine("ERROR: ffmpeg exited with code 3199971767");
+            return 1;
+        }
+        if (isDirectScenarioUrl(L"/direct/norange_cancel_step2a.mp4")) {
+            emitLine("[generic] Extracting URL: " + toUtf8(scenario));
+            emitLine("FAKE_YTDLP_STEP2A: READY");
+            sleepForever();
+        }
+        const std::wstring outName = (flags.outTemplate.find(L"_umlsrc_") != std::wstring::npos)
+            ? L"_umlsrc_clip.mp4"
+            : L"clip.mp4";
+        const char *payload = isDirectScenarioUrl(L"/direct/norange_cancel_step2b.mp4")
+            ? "SLEEP_FOR_CANCEL"
+            : "FULL_MP4_SOURCE";
+        createFile(joinPath(dir, outName.c_str()), payload);
+        recordFinishedOutput(flags, joinPath(dir, outName.c_str()));
+        return 0;
     }
 
     if (scenario == L"h2-tree") {
@@ -717,6 +1123,10 @@ int main() {
             flags.doneFile = argv[++i];
         } else if (arg == L"--download-archive" && i + 1 < argc) {
             flags.archiveFile = argv[++i];
+        } else if (arg == L"-o" && i + 1 < argc) {
+            flags.outTemplate = argv[++i];
+        } else if (arg == L"--download-sections" && i + 1 < argc) {
+            flags.downloadSections = argv[++i];
         } else if (arg == L"--skip-download") {
             flags.skipDownload = true;
         }

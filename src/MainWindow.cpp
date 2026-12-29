@@ -389,8 +389,13 @@ void MainWindow::onProcessFinished(bool success, int exitCode) {
     m_sidebar->setDownloadActiveState(false);
     if (exitCode == -1) {
         m_mainPanel->setProgress(0, false);
+        const QString verifyWarn = m_runner ? m_runner->lastVerificationWarning() : QString();
         if (m_runner->lastCancelCleanupOk()) {
-            m_mainPanel->setStatus("✕  Загрузка отменена");
+            if (!verifyWarn.isEmpty()) {
+                m_mainPanel->setStatus(verifyWarn);
+            } else {
+                m_mainPanel->setStatus("✕  Загрузка отменена");
+            }
             m_mainPanel->appendLog("✕  Загрузка отменена. Временные файлы удалены.");
         } else {
             m_mainPanel->setStatus("⚠  Загрузка отменена — часть временных файлов не удалось удалить");
@@ -400,8 +405,14 @@ void MainWindow::onProcessFinished(bool success, int exitCode) {
         }
     } else if (success) {
         m_mainPanel->setProgress(100, false);
-        m_mainPanel->setStatus("✅  Загрузка завершена!");
-        m_mainPanel->appendLog("✅  Загрузка завершена успешно!");
+        const QString verifyWarn = m_runner ? m_runner->lastVerificationWarning() : QString();
+        if (!verifyWarn.isEmpty()) {
+            m_mainPanel->setStatus(verifyWarn);
+            m_mainPanel->appendLog("⚠  Загрузка завершена с предупреждением — файл сохранён.");
+        } else {
+            m_mainPanel->setStatus("✅  Загрузка завершена!");
+            m_mainPanel->appendLog("✅  Загрузка завершена успешно!");
+        }
     } else {
         m_mainPanel->setProgress(0, false);
         if (!m_lastStatusMessage.isEmpty() && (m_lastStatusMessage.startsWith("🔒") || m_lastStatusMessage.startsWith("🔄") || m_lastStatusMessage.startsWith("❌") || m_lastStatusMessage.startsWith("⚠"))) {

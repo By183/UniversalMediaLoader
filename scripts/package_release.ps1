@@ -227,6 +227,49 @@ foreach ($dll in $RequiredVcDlls) {
     Write-Host ("  Copied {0,-20} (v{1})" -f $dll, $ver)
 }
 
+Write-Host "=== 4b. Verify Image Plugins (qjpeg + qwebp) Under Clean PATH ==="
+foreach ($reqPlugin in @("imageformats\qjpeg.dll", "imageformats\qwebp.dll")) {
+    $pluginPath = Join-Path $StageDir $reqPlugin
+    if (-not (Test-Path $pluginPath)) {
+        throw "Required Qt imageformat plugin missing from release folder: $pluginPath (ensure Qt module 'qtimageformats' is installed in $QtPrefix)"
+    }
+}
+$pluginVerifyDir = Join-Path ([System.IO.Path]::GetTempPath()) ("stagec_pkg_imgverify_" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force $pluginVerifyDir | Out-Null
+try {
+    $pluginReportJson = Join-Path $pluginVerifyDir "image_plugins_report.json"
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = (Join-Path $StageDir "UniversalMediaLoader.exe")
+    $psi.Arguments = "--verify-image-plugins `"$pluginReportJson`""
+    $psi.WorkingDirectory = $StageDir
+    $psi.UseShellExecute = $false
+    $psi.EnvironmentVariables.Clear()
+    $psi.EnvironmentVariables["SystemRoot"] = $env:SystemRoot
+    $psi.EnvironmentVariables["WINDIR"] = $env:WINDIR
+    $psi.EnvironmentVariables["TEMP"] = $pluginVerifyDir
+    $psi.EnvironmentVariables["TMP"] = $pluginVerifyDir
+    $psi.EnvironmentVariables["APPDATA"] = (Join-Path $pluginVerifyDir "AppData\Roaming")
+    $psi.EnvironmentVariables["LOCALAPPDATA"] = (Join-Path $pluginVerifyDir "AppData\Local")
+    $psi.EnvironmentVariables["UML_CONFIG_PATH"] = (Join-Path $pluginVerifyDir ".uml_config.json")
+    $psi.EnvironmentVariables["UML_TOOLS_DIR"] = (Join-Path $pluginVerifyDir "tools")
+    $psi.EnvironmentVariables["PATH"] = "$env:SystemRoot\System32;$env:SystemRoot"
+    New-Item -ItemType Directory -Force $psi.EnvironmentVariables["APPDATA"], $psi.EnvironmentVariables["LOCALAPPDATA"], $psi.EnvironmentVariables["UML_TOOLS_DIR"] | Out-Null
+
+    $verifyProc = [System.Diagnostics.Process]::Start($psi)
+    if (-not $verifyProc.WaitForExit(15000)) {
+        $verifyProc.Kill()
+        throw "Timed out verifying imageformat plugins under clean PATH"
+    }
+    if ($verifyProc.ExitCode -ne 0 -or -not (Test-Path $pluginReportJson)) {
+        $repText = if (Test-Path $pluginReportJson) { Get-Content $pluginReportJson -Raw } else { "<no report>" }
+        throw "Clean-PATH qjpeg/qwebp verification failed (exit=$($verifyProc.ExitCode)):`n$repText"
+    }
+    $repObj = Get-Content $pluginReportJson -Raw | ConvertFrom-Json
+    Write-Host ("  Verified clean-PATH qjpeg ({0}) & qwebp ({1})" -f $repObj.qjpegModulePath, $repObj.qwebpModulePath)
+} finally {
+    if (Test-Path $pluginVerifyDir) { Remove-Item -Recurse -Force $pluginVerifyDir -ErrorAction SilentlyContinue }
+}
+
 Write-Host "=== 5. Download & Verify Official yt-dlp.exe ==="
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ghHeaders = @{ "User-Agent" = "UniversalMediaLoader-ReleasePackager" }

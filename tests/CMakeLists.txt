@@ -15,7 +15,7 @@ add_library(UmlCore STATIC
     ../include/EngineUpdater.h
     ../include/EmbeddedToolsManager.h
 )
-target_link_libraries(UmlCore PUBLIC Qt6::Core Qt6::Network)
+target_link_libraries(UmlCore PUBLIC Qt6::Core Qt6::Gui Qt6::Network)
 
 # Stand-in for yt-dlp.exe used by the offline cleanup test (never touches the network)
 add_executable(FakeYtDlp fake_ytdlp.cpp)
@@ -26,6 +26,7 @@ target_link_libraries(TestCleanupSafety PRIVATE UmlCore)
 add_dependencies(TestCleanupSafety FakeYtDlp)
 add_test(NAME CleanupSafety COMMAND TestCleanupSafety $<TARGET_FILE:FakeYtDlp>)
 set_tests_properties(CleanupSafety PROPERTIES
+    ENVIRONMENT "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
@@ -34,6 +35,7 @@ target_link_libraries(TestH1FileSafety PRIVATE UmlCore)
 add_dependencies(TestH1FileSafety FakeYtDlp)
 add_test(NAME H1FileSafety COMMAND TestH1FileSafety $<TARGET_FILE:FakeYtDlp>)
 set_tests_properties(H1FileSafety PROPERTIES
+    ENVIRONMENT "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
@@ -81,6 +83,15 @@ add_dependencies(TestH3CommandAndCap FakeYtDlp)
 add_test(NAME H3CommandAndCap COMMAND TestH3CommandAndCap $<TARGET_FILE:FakeYtDlp>)
 set_tests_properties(H3CommandAndCap PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+add_executable(TestH3Trim test_h3_trim.cpp)
+target_link_libraries(TestH3Trim PRIVATE UmlCore)
+add_dependencies(TestH3Trim FakeYtDlp UniversalMediaLoader)
+add_test(NAME H3Trim COMMAND TestH3Trim $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(H3Trim PROPERTIES
+    ENVIRONMENT "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
@@ -246,6 +257,7 @@ if(MSVC)
     target_compile_options(TestH2ProcessLifecycle PRIVATE /utf-8)
     target_compile_options(TestH2Ui PRIVATE /utf-8)
     target_compile_options(TestH3CommandAndCap PRIVATE /utf-8)
+    target_compile_options(TestH3Trim PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
     target_compile_options(TestProgressMonotonicity PRIVATE /utf-8)
     target_compile_options(TestProgressFixtures PRIVATE /utf-8)

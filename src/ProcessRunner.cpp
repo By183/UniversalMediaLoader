@@ -5,15 +5,31 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QImage>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStandardPaths>
+#include <QStorageInfo>
 #include <QThread>
 #include <QUrl>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <tlhelp32.h>
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -28,16 +44,21 @@ namespace {
 constexpr const wchar_t *kLockFileNameW = L".uml.lock";
 const QString kLockFileName = QStringLiteral(".uml.lock");
 const QString kDoneFileName = QStringLiteral(".uml.done");
+const QString kFullSrcDoneFileName = QStringLiteral(".uml.fullsrc");
 const QString kArchiveFileName = QStringLiteral(".uml.archive");
+const QString kFallbackSrcPrefix = QStringLiteral("_umlsrc_");
 
 double parseTimeToSecondsHelper(const QString &tsStr) {
     if (tsStr.trimmed().isEmpty()) return -1.0;
     QString str = tsStr.trimmed();
+    if (str.compare(QStringLiteral("inf"), Qt::CaseInsensitive) == 0) {
+        return -1.0;
+    }
 
     if (!str.contains(':')) {
         bool ok = false;
         double mins = str.toDouble(&ok);
-        if (ok && mins >= 0) {
+        if (ok && std::isfinite(mins) && mins >= 0.0) {
             return mins * 60.0;
         }
         return -1.0;
@@ -45,12 +66,76 @@ double parseTimeToSecondsHelper(const QString &tsStr) {
 
     QStringList parts = str.split(':');
     if (parts.size() == 3) {
-        return parts[0].toDouble() * 3600.0 + parts[1].toDouble() * 60.0 + parts[2].toDouble();
+        bool ok0 = false, ok1 = false, ok2 = false;
+        const double v = parts[0].toDouble(&ok0) * 3600.0 +
+                         parts[1].toDouble(&ok1) * 60.0 +
+                         parts[2].toDouble(&ok2);
+        return (ok0 && ok1 && ok2 && std::isfinite(v) && v >= 0.0) ? v : -1.0;
     }
     if (parts.size() == 2) {
-        return parts[0].toDouble() * 60.0 + parts[1].toDouble();
+        bool ok0 = false, ok1 = false;
+        const double v = parts[0].toDouble(&ok0) * 60.0 + parts[1].toDouble(&ok1);
+        return (ok0 && ok1 && std::isfinite(v) && v >= 0.0) ? v : -1.0;
     }
     return -1.0;
+}
+
+bool isHostInDomain(const QString &hostLower, const QString &domainLower) {
+    return hostLower == domainLower || hostLower.endsWith(QLatin1Char('.') + domainLower);
+}
+
+bool isDirectSingleMediaUrl(const QString &urlStr) {
+    const QUrl u(urlStr.trimmed());
+    if (!u.isValid()) return false;
+    const QString scheme = u.scheme().toLower();
+    if (scheme != QStringLiteral("http") && scheme != QStringLiteral("https")) {
+        return false;
+    }
+    const QString host = u.host().toLower();
+    if (host.isEmpty()) return false;
+    if (isHostInDomain(host, QStringLiteral("youtube.com")) ||
+        isHostInDomain(host, QStringLiteral("youtu.be")) ||
+        isHostInDomain(host, QStringLiteral("twitch.tv")) ||
+        isHostInDomain(host, QStringLiteral("tiktok.com"))) {
+        return false;
+    }
+    const QString pathLower = u.path().toLower();
+    static const QStringList directExts = {
+        QStringLiteral(".mp4"), QStringLiteral(".m4v"), QStringLiteral(".mov"),
+        QStringLiteral(".webm"), QStringLiteral(".mkv"), QStringLiteral(".avi"),
+        QStringLiteral(".flv"), QStringLiteral(".ts"), QStringLiteral(".mp3"),
+        QStringLiteral(".m4a"), QStringLiteral(".aac"), QStringLiteral(".wav"),
+        QStringLiteral(".ogg"), QStringLiteral(".opus"), QStringLiteral(".flac")
+    };
+    for (const QString &ext : directExts) {
+        if (pathLower.endsWith(ext)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isKnownNonExtractorTag(const QString &tagLower) {
+    static const QSet<QString> known = {
+        QStringLiteral("info"),
+        QStringLiteral("download"),
+        QStringLiteral("merger"),
+        QStringLiteral("extractaudio"),
+        QStringLiteral("embedthumbnail"),
+        QStringLiteral("thumbnailsconvertor"),
+        QStringLiteral("metadata"),
+        QStringLiteral("fixupm4a"),
+        QStringLiteral("fixupm3u8"),
+        QStringLiteral("fixuptimestamp"),
+        QStringLiteral("movefiles"),
+        QStringLiteral("videoremuxer"),
+        QStringLiteral("videoconvertor"),
+        QStringLiteral("modifychapters"),
+        QStringLiteral("sponsorblock"),
+        QStringLiteral("splitchapters"),
+        QStringLiteral("ffmpeg")
+    };
+    return known.contains(tagLower);
 }
 
 void initNtApis() {
@@ -638,6 +723,7 @@ bool readFileSliceWin32(const QString &filePath, qint64 offset, QByteArray &outB
 struct DoneLineParsed {
     QString archiveKey;
     QStringList filePaths;
+    double sourceDurationSec = -1.0;
 };
 
 DoneLineParsed parseDoneLine(const QString &rawLine) {
@@ -667,14 +753,28 @@ DoneLineParsed parseDoneLine(const QString &rawLine) {
     if (tabIdx >= 0) {
         const QString left = trimmed.left(tabIdx).trimmed();
         const QString right = trimmed.mid(tabIdx + 1).trimmed();
-        static const QRegularExpression rxWhitespace(QStringLiteral("\\s+"));
-        const QStringList archiveTokens = left.split(rxWhitespace, Qt::SkipEmptyParts);
-        if (archiveTokens.size() == 2 &&
-            archiveTokens[0] != QStringLiteral("NA") &&
-            archiveTokens[1] != QStringLiteral("NA")) {
-            out.archiveKey = archiveTokens[0] + QLatin1Char(' ') + archiveTokens[1];
+        if (right.startsWith(QLatin1Char('['))) {
+            static const QRegularExpression rxWhitespace(QStringLiteral("\\s+"));
+            const QStringList archiveTokens = left.split(rxWhitespace, Qt::SkipEmptyParts);
+            if (archiveTokens.size() == 2 &&
+                archiveTokens[0] != QStringLiteral("NA") &&
+                archiveTokens[1] != QStringLiteral("NA")) {
+                out.archiveKey = archiveTokens[0] + QLatin1Char(' ') + archiveTokens[1];
+            }
+            parseJsonArray(right.toUtf8());
+            return out;
         }
-        parseJsonArray(right.toUtf8());
+
+        if (!left.isEmpty() && left.compare(QStringLiteral("NA"), Qt::CaseInsensitive) != 0) {
+            bool durOk = false;
+            const double dur = left.toDouble(&durOk);
+            if (durOk && std::isfinite(dur) && dur > 0.0) {
+                out.sourceDurationSec = dur;
+            }
+        }
+        if (!right.isEmpty() && right != QStringLiteral("NA")) {
+            out.filePaths.append(right);
+        }
         return out;
     }
 
@@ -685,6 +785,45 @@ DoneLineParsed parseDoneLine(const QString &rawLine) {
 
     out.filePaths.append(trimmed);
     return out;
+}
+
+qint64 saturatingAddInt64(qint64 a, qint64 b) {
+    if (a <= 0) return b;
+    if (b <= 0) return a;
+    if (a > LLONG_MAX - b) return LLONG_MAX;
+    return a + b;
+}
+
+void deletePrefixedFilesNoFollowWin32(const QString &dirPath, const QString &filePrefix, int maxAttempts = 3) {
+    const std::wstring wDir = toWinLongPath(dirPath);
+    const DWORD dirAttrs = GetFileAttributesW(wDir.c_str());
+    if (dirAttrs == INVALID_FILE_ATTRIBUTES ||
+        (dirAttrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+        (dirAttrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        return;
+    }
+
+    WIN32_FIND_DATAW ffd;
+    HANDLE hFind = FindFirstFileW((wDir + L"\\*").c_str(), &ffd);
+    if (hFind == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    do {
+        if (wcscmp(ffd.cFileName, L".") == 0 || wcscmp(ffd.cFileName, L"..") == 0) {
+            continue;
+        }
+        if ((ffd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            continue;
+        }
+        const QString entryName = QString::fromWCharArray(ffd.cFileName);
+        const QString childPath = cleanAbsolutePath(dirPath) + QLatin1Char('/') + entryName;
+        if ((ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            deletePrefixedFilesNoFollowWin32(childPath, filePrefix, maxAttempts);
+        } else if (entryName.startsWith(filePrefix, Qt::CaseInsensitive)) {
+            deleteFileWithRetryWin32(childPath, maxAttempts);
+        }
+    } while (FindNextFileW(hFind, &ffd));
+    FindClose(hFind);
 }
 
 // Resolves a path reported by yt-dlp into its canonical path inside m_stagingDir, handling
@@ -834,9 +973,14 @@ ProcessRunner::ProcessRunner(QObject *parent)
       m_sawYoutubeSession(false),
       m_sawHttp403(false),
       m_cancelWatchdog(new QTimer(this)),
-      m_removalTimer(new QTimer(this))
+      m_removalTimer(new QTimer(this)),
+      m_probeProcess(new QProcess(this)),
+      m_probeTimeoutTimer(new QTimer(this)),
+      m_netManager(nullptr),
+      m_headTimeoutTimer(new QTimer(this))
 {
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
+    m_probeProcess->setProcessChannelMode(QProcess::SeparateChannels);
 
     m_cancelWatchdog->setSingleShot(true);
     connect(m_cancelWatchdog, &QTimer::timeout, this, &ProcessRunner::onCancelWatchdog);
@@ -844,11 +988,21 @@ ProcessRunner::ProcessRunner(QObject *parent)
     m_removalTimer->setSingleShot(true);
     connect(m_removalTimer, &QTimer::timeout, this, &ProcessRunner::continueStagingRemoval);
 
+    m_probeTimeoutTimer->setSingleShot(true);
+    connect(m_probeTimeoutTimer, &QTimer::timeout, this, &ProcessRunner::onProbeTimeout);
+
+    m_headTimeoutTimer->setSingleShot(true);
+    connect(m_headTimeoutTimer, &QTimer::timeout, this, &ProcessRunner::onFallbackHeadTimeout);
+
     connect(m_process, &QProcess::started, this, &ProcessRunner::onProcessStarted);
     connect(m_process, &QProcess::readyReadStandardOutput, this, &ProcessRunner::onReadyReadStandardOutput);
     connect(m_process, &QProcess::readyReadStandardError, this, &ProcessRunner::onReadyReadStandardError);
     connect(m_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &ProcessRunner::onProcessFinished);
     connect(m_process, &QProcess::errorOccurred, this, &ProcessRunner::onProcessErrorOccurred);
+
+    connect(m_probeProcess, &QProcess::started, this, &ProcessRunner::onProbeProcessStarted);
+    connect(m_probeProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &ProcessRunner::onProbeProcessFinished);
+    connect(m_probeProcess, &QProcess::errorOccurred, this, &ProcessRunner::onProbeProcessErrorOccurred);
 }
 
 ProcessRunner::~ProcessRunner() {
@@ -856,20 +1010,38 @@ ProcessRunner::~ProcessRunner() {
     m_destroying = true;
     if (m_cancelWatchdog) m_cancelWatchdog->stop();
     if (m_removalTimer) m_removalTimer->stop();
+    if (m_probeTimeoutTimer) m_probeTimeoutTimer->stop();
+    cancelFallbackHeadRequest();
+    m_pendingValidations.clear();
+    m_probeInFlight = false;
+    m_waitingForAsyncValidation = false;
     releaseSuspendedHandles(true);
-    if (m_process && m_process->state() != QProcess::NotRunning) {
+    const bool mainActive = (m_process && m_process->state() != QProcess::NotRunning);
+    const bool probeActive = (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning);
+    if (mainActive || probeActive) {
         m_isCancelled = true;
-        const qint64 pid = processId();
         if (m_jobObject) {
             TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
         }
-        if (pid > 0) {
-            killProcessTree(static_cast<unsigned long>(pid));
+        if (mainActive) {
+            const qint64 mainPid = m_process->processId();
+            if (mainPid > 0) {
+                killProcessTree(static_cast<unsigned long>(mainPid));
+            }
+            m_process->kill();
+            m_process->waitForFinished(3000);
         }
-        m_process->kill();
-        m_process->waitForFinished(3000);
+        if (probeActive) {
+            const qint64 probePid = m_probeProcess->processId();
+            if (probePid > 0) {
+                killProcessTree(static_cast<unsigned long>(probePid));
+            }
+            m_probeProcess->kill();
+            m_probeProcess->waitForFinished(2000);
+        }
     }
     if (!m_sessionFinalized) {
+        m_isCancelled = true;
         finalizeSession(-1, QProcess::CrashExit);
     }
     if (m_cleanupInProgress && m_removalDone) {
@@ -883,11 +1055,24 @@ ProcessRunner::~ProcessRunner() {
 }
 
 bool ProcessRunner::isRunning() const {
-    return (m_process && m_process->state() != QProcess::NotRunning) || m_cleanupInProgress;
+    return (m_process && m_process->state() != QProcess::NotRunning) ||
+           (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning) ||
+           m_probeInFlight ||
+           !m_pendingValidations.isEmpty() ||
+           m_waitingForAsyncValidation ||
+           (m_headReply != nullptr) ||
+           m_cleanupInProgress ||
+           m_phaseTransitionInProgress;
 }
 
 qint64 ProcessRunner::processId() const {
-    return m_process ? m_process->processId() : 0;
+    if (m_process && m_process->state() != QProcess::NotRunning) {
+        return m_process->processId();
+    }
+    if (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning) {
+        return m_probeProcess->processId();
+    }
+    return 0;
 }
 
 void ProcessRunner::releaseStagingLock() {
@@ -1048,6 +1233,46 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     m_promotedSourceKeys.clear();
     m_createdFiles.clear();
 
+    m_runPhase = RunPhase::PrimaryYtDlp;
+    m_phaseTransitionInProgress = false;
+    m_originalArgs = args;
+    m_targetUrl.clear();
+    m_relativeOutputTemplate.clear();
+    m_ffmpegLocationArg.clear();
+    m_hasCropSection = false;
+    m_cropStartSec = -1.0;
+    m_cropEndSec = -1.0;
+    m_hadValidationFailure = false;
+    m_validationFailureMessage.clear();
+    m_lastVerificationWarning.clear();
+    m_sawGenericExtractor = false;
+    m_sawNonGenericExtractor = false;
+    m_sawNonDirectProtocol = false;
+    m_sawHttpError = false;
+    m_sawFfmpegDownloaderFailure = false;
+    m_fallbackFullSourcePath.clear();
+    m_fallbackTrimmedTargetPath.clear();
+
+    if (m_probeTimeoutTimer) m_probeTimeoutTimer->stop();
+    m_pendingValidations.clear();
+    m_queuedValidationKeys.clear();
+    m_activeProbeItem = PendingValidationItem{};
+    m_probeInFlight = false;
+    m_inProbeStartCall = false;
+    m_probeJobAttached = false;
+    m_probeStartedSuspended = false;
+    m_currentProbeTimedOut = false;
+    m_probePausedRemainingMs = 0;
+    m_waitingForAsyncValidation = false;
+    m_pendingMainExitCode = 0;
+    m_pendingMainExitStatus = QProcess::NormalExit;
+    m_observedInputDurationSec = -1.0;
+
+    cancelFallbackHeadRequest();
+    m_knownFallbackSourceBytes = -1;
+    m_fallbackDiskAbortTriggered = false;
+    m_fallbackDiskAbortError.clear();
+
     m_isPaused = false;
     m_isCancelled = false;
     m_isThumbnailMode = args.contains(QStringLiteral("--skip-download"));
@@ -1059,15 +1284,22 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     m_sawYoutubeSession = false;
     for (int i = 1; i < args.size(); ++i) {
         const QString &arg = args[i];
+        if (arg == QStringLiteral("--ffmpeg-location") && i + 1 < args.size()) {
+            m_ffmpegLocationArg = args[i + 1];
+            ++i;
+            continue;
+        }
         if (!arg.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive) &&
             !arg.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
             continue;
+        }
+        if (m_targetUrl.isEmpty()) {
+            m_targetUrl = arg;
         }
         const QString host = QUrl(arg).host().toLower();
         if (host == QStringLiteral("youtube.com") || host.endsWith(QStringLiteral(".youtube.com")) ||
             host == QStringLiteral("youtu.be") || host.endsWith(QStringLiteral(".youtu.be"))) {
             m_sawYoutubeSession = true;
-            break;
         }
     }
     m_sawHttp403 = false;
@@ -1077,12 +1309,15 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     // Extract crop range directly from command arguments
     for (int i = 0; i < args.size(); ++i) {
         if (args[i] == QStringLiteral("--download-sections") && i + 1 < args.size()) {
+            m_hasCropSection = true;
             QString spec = args[i + 1];
             static QRegularExpression rxSec(R"(\*(\S+)-(\S+))");
             QRegularExpressionMatch m = rxSec.match(spec);
             if (m.hasMatch()) {
                 double start = parseTimeToSecondsHelper(m.captured(1));
                 double end = parseTimeToSecondsHelper(m.captured(2));
+                m_cropStartSec = start;
+                m_cropEndSec = end;
                 if (start >= 0 || end > 0) {
                     m_aggregator.setCropRange(start, end);
                 }
@@ -1223,13 +1458,16 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
             if (rawOut.startsWith(outPrefix, Qt::CaseInsensitive)) {
                 arguments[oIdx + 1] = QDir::toNativeSeparators(rawOut.mid(outPrefix.length()));
             }
+            m_relativeOutputTemplate = arguments[oIdx + 1];
         }
 
         const QString effDonePath = QDir::toNativeSeparators(QDir(m_effectiveStagingDir).filePath(kDoneFileName));
         const QString effArchivePath = QDir::toNativeSeparators(QDir(m_effectiveStagingDir).filePath(kArchiveFileName));
         const QString printSpec = m_isThumbnailMode
             ? QStringLiteral("after_video:%(extractor)s %(id)s\t%(thumbnails.:.filepath)j")
-            : QStringLiteral("after_move:filepath");
+            : (m_hasCropSection
+                   ? QStringLiteral("after_move:%(duration)s\t%(filepath)s")
+                   : QStringLiteral("after_move:filepath"));
 
         const QStringList injected = {
             QStringLiteral("-P"), m_effectiveStagingDir,
@@ -1273,6 +1511,23 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
     env.insert("PYTHONUTF8", "1");
     m_process->setProcessEnvironment(env);
 
+    startSubprocessInJob(program, arguments);
+
+    if (m_process->state() == QProcess::NotRunning && !m_sessionFinalized) {
+        // Process failed to start (e.g. missing yt-dlp.exe): release lock and remove empty staging dir
+        releaseStagingLock();
+        if (!m_stagingDir.isEmpty() && !hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
+            removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
+        }
+        m_sessionFinalized = true;
+    }
+}
+
+bool ProcessRunner::startSubprocessInJob(const QString &program, const QStringList &arguments) {
+    m_jobAttached = false;
+    m_stdoutBuffer.clear();
+    m_stderrBuffer.clear();
+
     initNtApis();
     m_startedSuspended = (g_NtResumeProcess != nullptr) && (m_jobObject != nullptr);
     if (m_startedSuspended) {
@@ -1283,7 +1538,12 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
         m_process->setCreateProcessArgumentsModifier({});
     }
 
+    DWORD prevErrMode = 0;
+    const BOOL savedErrMode = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &prevErrMode);
     m_process->start(program, arguments);
+    if (savedErrMode) {
+        SetThreadErrorMode(prevErrMode, nullptr);
+    }
     if (m_process->state() != QProcess::NotRunning) {
         attachToJobAndResume();
     }
@@ -1301,14 +1561,702 @@ void ProcessRunner::startDownload(const QStringList &args, const QString &output
         });
     }
 
-    if (m_process->state() == QProcess::NotRunning && !m_sessionFinalized) {
-        // Process failed to start (e.g. missing yt-dlp.exe): release lock and remove empty staging dir
-        releaseStagingLock();
-        if (!m_stagingDir.isEmpty() && !hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
-            removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
+    return m_process->state() != QProcess::NotRunning;
+}
+
+QString ProcessRunner::resolveFfToolExecutable(const QString &exeName) const {
+    if (!m_ffmpegLocationArg.trimmed().isEmpty()) {
+        const QFileInfo locInfo(QDir::fromNativeSeparators(m_ffmpegLocationArg.trimmed()));
+        if (locInfo.isDir()) {
+            const QString cand = QDir(locInfo.absoluteFilePath()).filePath(exeName);
+            if (QFileInfo::exists(cand) && QFileInfo(cand).isFile()) {
+                return QDir::toNativeSeparators(cand);
+            }
+        } else if (locInfo.isFile()) {
+            const QString cand = QDir(locInfo.absolutePath()).filePath(exeName);
+            if (QFileInfo::exists(cand) && QFileInfo(cand).isFile()) {
+                return QDir::toNativeSeparators(cand);
+            }
         }
-        m_sessionFinalized = true;
     }
+
+    const QString cmdFfDir = CommandBuilder::findFfmpegDir();
+    if (!cmdFfDir.isEmpty()) {
+        const QString cand = QDir(cmdFfDir).filePath(exeName);
+        if (QFileInfo::exists(cand) && QFileInfo(cand).isFile()) {
+            return QDir::toNativeSeparators(cand);
+        }
+    }
+
+    const QString baseName = QFileInfo(exeName).completeBaseName();
+    const QString onPath = QStandardPaths::findExecutable(baseName);
+    if (!onPath.isEmpty()) {
+        return QDir::toNativeSeparators(onPath);
+    }
+    return QString();
+}
+
+int ProcessRunner::effectiveFfprobeTimeoutMs() const {
+    const QVariant prop = property("ffprobeTimeoutMs");
+    if (prop.isValid()) {
+        bool ok = false;
+        const int propMs = prop.toInt(&ok);
+        if (ok && propMs > 0) {
+            return qBound(100, propMs, 60000);
+        }
+    }
+    return kDefaultFfprobeTimeoutMs;
+}
+
+ProcessRunner::ValidationOutcome ProcessRunner::validateThumbnailFile(const QString &stagedFile,
+                                                                      QString *outReason) const {
+    const QFileInfo fi(stagedFile);
+    if (!fi.exists() || !fi.isFile() || fi.size() <= 0) {
+        if (outReason) {
+            *outReason = QStringLiteral("готовый файл превью отсутствует или пуст (0 байт)");
+        }
+        return ValidationOutcome::ProvenInvalid;
+    }
+
+    QFile f(stagedFile);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (outReason) {
+            *outReason = QStringLiteral("не удалось открыть файл превью для проверки — файл сохранён без проверки");
+        }
+        return ValidationOutcome::CannotVerify;
+    }
+    const QByteArray hdr = f.read(64);
+    f.close();
+
+    const qint64 fileSize = fi.size();
+    QByteArray headerFormat;
+    bool headerProvenCorrupt = false;
+
+    if (hdr.size() >= 3 &&
+        static_cast<unsigned char>(hdr[0]) == 0xFF &&
+        static_cast<unsigned char>(hdr[1]) == 0xD8 &&
+        static_cast<unsigned char>(hdr[2]) == 0xFF) {
+        headerFormat = QByteArrayLiteral("jpeg");
+    } else if (hdr.size() >= 8 && hdr.startsWith(QByteArrayLiteral("\x89PNG\r\n\x1A\n"))) {
+        headerFormat = QByteArrayLiteral("png");
+    } else if (hdr.size() >= 6 &&
+               (hdr.startsWith(QByteArrayLiteral("GIF87a")) || hdr.startsWith(QByteArrayLiteral("GIF89a")))) {
+        headerFormat = QByteArrayLiteral("gif");
+    } else if (hdr.size() >= 2 && hdr.startsWith(QByteArrayLiteral("BM"))) {
+        headerFormat = QByteArrayLiteral("bmp");
+    } else if (hdr.size() >= 12 &&
+               hdr.mid(0, 4) == QByteArrayLiteral("RIFF") &&
+               hdr.mid(8, 4) == QByteArrayLiteral("WEBP")) {
+        const std::uint32_t riffPayload =
+            static_cast<std::uint32_t>(static_cast<unsigned char>(hdr[4])) |
+            (static_cast<std::uint32_t>(static_cast<unsigned char>(hdr[5])) << 8) |
+            (static_cast<std::uint32_t>(static_cast<unsigned char>(hdr[6])) << 16) |
+            (static_cast<std::uint32_t>(static_cast<unsigned char>(hdr[7])) << 24);
+        const QByteArray chunkTag = (hdr.size() >= 16) ? hdr.mid(12, 4) : QByteArray();
+        const bool validVp8Chunk = (chunkTag == QByteArrayLiteral("VP8 ") ||
+                                    chunkTag == QByteArrayLiteral("VP8L") ||
+                                    chunkTag == QByteArrayLiteral("VP8X"));
+        if (fileSize < 20 || riffPayload < 12 ||
+            static_cast<qint64>(riffPayload) + 8 > fileSize || !validVp8Chunk) {
+            headerProvenCorrupt = true;
+        } else {
+            headerFormat = QByteArrayLiteral("webp");
+        }
+    } else if (hdr.size() >= 12 && hdr.mid(4, 4) == QByteArrayLiteral("ftyp")) {
+        const QByteArray brand = hdr.mid(8, 4).toLower();
+        if (brand == QByteArrayLiteral("avif") || brand == QByteArrayLiteral("avis")) {
+            headerFormat = QByteArrayLiteral("avif");
+        } else if (brand == QByteArrayLiteral("heic") || brand == QByteArrayLiteral("heix") ||
+                   brand == QByteArrayLiteral("mif1")) {
+            headerFormat = QByteArrayLiteral("heic");
+        }
+    } else if (hdr.size() >= 4 &&
+               (hdr.startsWith(QByteArray("\x49\x49\x2A\x00", 4)) ||
+                hdr.startsWith(QByteArray("\x4D\x4D\x00\x2A", 4)))) {
+        headerFormat = QByteArrayLiteral("tiff");
+    } else if (hdr.size() >= 4 && hdr.startsWith(QByteArray("\x00\x00\x01\x00", 4))) {
+        headerFormat = QByteArrayLiteral("ico");
+    }
+
+    if (headerProvenCorrupt) {
+        if (outReason) {
+            *outReason = QStringLiteral("скачанный файл превью повреждён (нарушена структура контейнера)");
+        }
+        return ValidationOutcome::ProvenInvalid;
+    }
+
+    QSet<QByteArray> supported;
+    for (const QByteArray &fmt : QImageReader::supportedImageFormats()) {
+        const QByteArray low = fmt.toLower();
+        supported.insert(low);
+        if (low == QByteArrayLiteral("jpg") || low == QByteArrayLiteral("jpeg")) {
+            supported.insert(QByteArrayLiteral("jpg"));
+            supported.insert(QByteArrayLiteral("jpeg"));
+        }
+        if (low == QByteArrayLiteral("tif") || low == QByteArrayLiteral("tiff")) {
+            supported.insert(QByteArrayLiteral("tif"));
+            supported.insert(QByteArrayLiteral("tiff"));
+        }
+    }
+
+    QImageReader reader(stagedFile);
+    reader.setDecideFormatFromContent(true);
+    const QImage img = reader.read();
+    if (!img.isNull() && img.width() > 0 && img.height() > 0) {
+        return ValidationOutcome::Valid;
+    }
+
+    if (!headerFormat.isEmpty() && !supported.contains(headerFormat)) {
+        if (outReason) {
+            *outReason = QStringLiteral("плагин формата «%1» не загружен — превью сохранено без проверки декодирования")
+                             .arg(QString::fromLatin1(headerFormat));
+        }
+        return ValidationOutcome::CannotVerify;
+    }
+
+    const QByteArray extLower = fi.suffix().trimmed().toLower().toLatin1();
+    static const QSet<QByteArray> kMagicRequiredExts = {
+        QByteArrayLiteral("jpg"), QByteArrayLiteral("jpeg"), QByteArrayLiteral("jfif"),
+        QByteArrayLiteral("png"), QByteArrayLiteral("webp"), QByteArrayLiteral("gif"),
+        QByteArrayLiteral("bmp"), QByteArrayLiteral("ico"), QByteArrayLiteral("tif"),
+        QByteArrayLiteral("tiff"), QByteArrayLiteral("avif"), QByteArrayLiteral("heic")
+    };
+    if (headerFormat.isEmpty() && !extLower.isEmpty() &&
+        !kMagicRequiredExts.contains(extLower) && !supported.contains(extLower)) {
+        const QByteArray trimmedHdr = hdr.trimmed().toLower();
+        if (!trimmedHdr.startsWith("<!doctype") && !trimmedHdr.startsWith("<html")) {
+            if (outReason) {
+                *outReason = QStringLiteral("плагин формата «%1» не загружен — превью сохранено без проверки")
+                                 .arg(QString::fromLatin1(extLower));
+            }
+            return ValidationOutcome::CannotVerify;
+        }
+    }
+
+    if (outReason) {
+        *outReason = QStringLiteral("скачанный файл превью повреждён или не является изображением");
+    }
+    return ValidationOutcome::ProvenInvalid;
+}
+
+ProcessRunner::ValidationOutcome ProcessRunner::evaluateFfprobeOutput(
+    int exitCode,
+    QProcess::ExitStatus exitStatus,
+    const QByteArray &stdoutBytes,
+    const QByteArray &stderrBytes,
+    double sourceDurationSec,
+    QString *outReason) const
+{
+    if (exitStatus != QProcess::NormalExit) {
+        if (outReason) {
+            *outReason = QStringLiteral("сбой процесса ffprobe — обрезанный файл сохранён без проверки");
+        }
+        return ValidationOutcome::CannotVerify;
+    }
+
+    QJsonParseError jsonErr;
+    const QJsonDocument doc = QJsonDocument::fromJson(stdoutBytes, &jsonErr);
+    const QString errText = decodeProcessOutput(stderrBytes);
+
+    if (exitCode != 0) {
+        // Inspect only ffprobe diagnostic clauses (excluding user file paths/names).
+        QStringList diagLines;
+        for (const QString &rawErrLine : errText.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QString line = rawErrLine.trimmed();
+            if (line.isEmpty()) continue;
+            if (line.startsWith(QLatin1Char('['))) {
+                const int closeBracket = line.indexOf(QLatin1Char(']'));
+                diagLines.append((closeBracket >= 0) ? line.mid(closeBracket + 1).trimmed() : line);
+            } else {
+                const int colonIdx = line.lastIndexOf(QStringLiteral(": "));
+                diagLines.append((colonIdx >= 0) ? line.mid(colonIdx + 2).trimmed() : line);
+            }
+        }
+        const QString diagText = diagLines.join(QLatin1Char('\n'));
+
+        const bool accessOrLockError =
+            diagText.contains(QStringLiteral("Permission denied"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("Access is denied"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("being used by another process"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("Resource temporarily unavailable"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("Input/output error"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("I/O error"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("No such file"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("Invalid argument"), Qt::CaseInsensitive);
+        if (accessOrLockError) {
+            if (outReason) {
+                *outReason = QStringLiteral("не удалось прочитать готовый файл через ffprobe (файл занят или нет доступа) — файл сохранён без проверки");
+            }
+            return ValidationOutcome::CannotVerify;
+        }
+
+        const bool provenCorruptContainer =
+            diagText.contains(QStringLiteral("Invalid data found when processing input"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("moov atom not found"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("EBML header parsing failed"), Qt::CaseInsensitive) ||
+            diagText.contains(QStringLiteral("misdetection possible"), Qt::CaseInsensitive);
+        if (provenCorruptContainer) {
+            if (outReason) {
+                *outReason = QStringLiteral("обрезанный файл повреждён (ffprobe не смог прочитать контейнер)");
+            }
+            return ValidationOutcome::ProvenInvalid;
+        }
+        if (outReason) {
+            *outReason = QStringLiteral("ffprobe завершился с кодом %1 — обрезанный файл сохранён без проверки")
+                             .arg(exitCode);
+        }
+        return ValidationOutcome::CannotVerify;
+    }
+
+    if (jsonErr.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (outReason) {
+            *outReason = QStringLiteral("ffprobe вернул некорректный отчёт — обрезанный файл сохранён без проверки");
+        }
+        return ValidationOutcome::CannotVerify;
+    }
+
+    const QJsonObject root = doc.object();
+    if (!root.contains(QStringLiteral("streams")) && !root.contains(QStringLiteral("format"))) {
+        if (outReason) {
+            *outReason = QStringLiteral("отчёт ffprobe не содержит метаданных — обрезанный файл сохранён без проверки");
+        }
+        return ValidationOutcome::CannotVerify;
+    }
+
+    const QJsonArray streams = root.value(QStringLiteral("streams")).toArray();
+    int realVideoStreams = 0;
+    int realAudioStreams = 0;
+    bool hasStreamDuration = false;
+    double maxStreamDuration = -1.0;
+
+    for (const QJsonValue &sv : streams) {
+        if (!sv.isObject()) continue;
+        const QJsonObject so = sv.toObject();
+        const int attachedPic = so.value(QStringLiteral("disposition")).toObject()
+                                    .value(QStringLiteral("attached_pic")).toInt(0);
+        if (attachedPic != 0) {
+            continue;
+        }
+        const QString codecType = so.value(QStringLiteral("codec_type")).toString();
+        if (codecType == QStringLiteral("video")) {
+            ++realVideoStreams;
+        } else if (codecType == QStringLiteral("audio")) {
+            ++realAudioStreams;
+        } else {
+            continue;
+        }
+        if (so.contains(QStringLiteral("duration"))) {
+            bool sDurOk = false;
+            const double sDur = so.value(QStringLiteral("duration")).toString().toDouble(&sDurOk);
+            if (sDurOk && std::isfinite(sDur) && sDur >= 0.0) {
+                hasStreamDuration = true;
+                if (sDur > maxStreamDuration) {
+                    maxStreamDuration = sDur;
+                }
+            }
+        }
+    }
+
+    if (!m_isAudioMode && realVideoStreams < 1) {
+        if (outReason) {
+            *outReason = QStringLiteral("в обрезанном файле отсутствует видеопоток (выбранный интервал может выходить за пределы длительности видео)");
+        }
+        return ValidationOutcome::ProvenInvalid;
+    }
+    if (m_isAudioMode && realAudioStreams < 1) {
+        if (outReason) {
+            *outReason = QStringLiteral("в обрезанном файле отсутствует аудиопоток (выбранный интервал может выходить за пределы длительности)");
+        }
+        return ValidationOutcome::ProvenInvalid;
+    }
+
+    bool hasFormatDuration = false;
+    double fmtDur = -1.0;
+    const QJsonObject fmtObj = root.value(QStringLiteral("format")).toObject();
+    if (fmtObj.contains(QStringLiteral("duration"))) {
+        bool fmtDurOk = false;
+        const double parsedFmtDur = fmtObj.value(QStringLiteral("duration")).toString().toDouble(&fmtDurOk);
+        if (fmtDurOk && std::isfinite(parsedFmtDur) && parsedFmtDur >= 0.0) {
+            hasFormatDuration = true;
+            fmtDur = parsedFmtDur;
+        }
+    }
+
+    bool hasKnownDuration = false;
+    double duration = -1.0;
+    if (hasFormatDuration && fmtDur > 0.0) {
+        hasKnownDuration = true;
+        duration = fmtDur;
+    } else if (hasStreamDuration && maxStreamDuration > 0.0) {
+        hasKnownDuration = true;
+        duration = maxStreamDuration;
+    } else if (hasFormatDuration || hasStreamDuration) {
+        hasKnownDuration = true;
+        duration = 0.0;
+    }
+
+    if (!hasKnownDuration) {
+        if (outReason) {
+            *outReason = QStringLiteral("длительность готового файла не определена в метаданных — файл сохранён");
+        }
+        return ValidationOutcome::CannotVerify;
+    }
+
+    if (duration <= 0.05) {
+        if (outReason) {
+            *outReason = QStringLiteral("обрезанный файл имеет нулевую длительность (интервал вне длительности источника)");
+        }
+        return ValidationOutcome::ProvenInvalid;
+    }
+
+    const double startSec = (m_cropStartSec > 0.0 && std::isfinite(m_cropStartSec)) ? m_cropStartSec : 0.0;
+    const bool hasFiniteEnd = (m_cropEndSec > 0.0 && std::isfinite(m_cropEndSec));
+    const bool hasSourceDuration = (sourceDurationSec > 0.0 && std::isfinite(sourceDurationSec));
+
+    if (hasSourceDuration) {
+        if (startSec >= sourceDurationSec) {
+            if (outReason) {
+                *outReason = QStringLiteral("начало обрезки (%1 с) превышает заявленную длительность источника (%2 с), фактическая длительность %3 с — файл сохранён")
+                                 .arg(startSec, 0, 'f', 1)
+                                 .arg(sourceDurationSec, 0, 'f', 1)
+                                 .arg(duration, 0, 'f', 1);
+            }
+            return ValidationOutcome::CannotVerify;
+        }
+        const double effectiveEndSec = hasFiniteEnd ? std::min(m_cropEndSec, sourceDurationSec) : sourceDurationSec;
+        const double expectedSec = effectiveEndSec - startSec;
+        if (expectedSec > 0.0) {
+            const double maxShortfall = std::max(1.5, expectedSec * 0.05);
+            const double minAllowedSec = std::max(0.05, std::max(expectedSec * 0.5, expectedSec - maxShortfall));
+            const double maxAllowedSec = expectedSec + 2.5;
+            if (duration < minAllowedSec) {
+                if (outReason) {
+                    *outReason = QStringLiteral("длительность файла (%1 с) меньше ожидаемой (%2 с) — файл сохранён")
+                                     .arg(duration, 0, 'f', 1)
+                                     .arg(expectedSec, 0, 'f', 1);
+                }
+                return ValidationOutcome::CannotVerify;
+            }
+            if (duration > maxAllowedSec) {
+                if (outReason) {
+                    *outReason = QStringLiteral("длительность файла (%1 с) превышает ожидаемую (%2 с) — файл сохранён")
+                                     .arg(duration, 0, 'f', 1)
+                                     .arg(expectedSec, 0, 'f', 1);
+                }
+                return ValidationOutcome::CannotVerify;
+            }
+        }
+    } else if (hasFiniteEnd) {
+        const double requestedSec = m_cropEndSec - startSec;
+        if (requestedSec > 0.0) {
+            if (duration > requestedSec + 2.5) {
+                if (outReason) {
+                    *outReason = QStringLiteral("длительность файла (%1 с) превышает ожидаемую (%2 с) — файл сохранён")
+                                     .arg(duration, 0, 'f', 1)
+                                     .arg(requestedSec, 0, 'f', 1);
+                }
+                return ValidationOutcome::CannotVerify;
+            }
+            const double maxShortfall = std::max(1.5, requestedSec * 0.05);
+            const double minAllowedSec = std::max(0.05, std::max(requestedSec * 0.5, requestedSec - maxShortfall));
+            if (duration < minAllowedSec) {
+                if (outReason) {
+                    *outReason = QStringLiteral(
+                        "длительность фрагмента (%1 с) меньше запрошенной (%2 с), а длительность источника неизвестна — файл сохранён")
+                        .arg(duration, 0, 'f', 1)
+                        .arg(requestedSec, 0, 'f', 1);
+                }
+                return ValidationOutcome::CannotVerify;
+            }
+        }
+    } else {
+        if (outReason) {
+            *outReason = QStringLiteral("длительность источника неизвестна — обрезанный файл сохранён без проверки нижней границы");
+        }
+        return ValidationOutcome::CannotVerify;
+    }
+
+    return ValidationOutcome::Valid;
+}
+
+void ProcessRunner::applyValidationOutcome(const PendingValidationItem &item,
+                                           ValidationOutcome outcome,
+                                           const QString &reason) {
+    const QString srcKey = pathKey(item.stagedFile);
+    if (m_promotedSourceKeys.contains(srcKey)) {
+        return;
+    }
+
+    if (outcome == ValidationOutcome::ProvenInvalid) {
+        deleteFileWithRetryWin32(item.stagedFile, 2);
+        m_hadValidationFailure = true;
+        m_validationFailureMessage = QStringLiteral("❌  Ошибка проверки готового файла: %1").arg(reason);
+        emit logOutputEmitted(m_validationFailureMessage);
+        return;
+    }
+
+    if (outcome == ValidationOutcome::CannotVerify) {
+        const QString warnMsg = QStringLiteral("⚠  Не удалось полностью проверить готовый файл: %1").arg(reason);
+        m_lastVerificationWarning = warnMsg;
+        emit logOutputEmitted(warnMsg);
+        ParsedProgress warnProg;
+        warnProg.type = ProgressType::Warning;
+        warnProg.statusMessage = warnMsg;
+        emit progressUpdated(warnProg);
+    }
+
+    QString movedTo;
+    if (moveStagedFileNoOverwrite(item.stagedFile, m_outputDir, &movedTo)) {
+        m_promotedSourceKeys.insert(srcKey);
+        ++m_promotedCount;
+        if (m_isThumbnailMode && !item.archiveKey.isEmpty()) {
+            appendUtf8LineWin32(m_archiveFilePath, item.archiveKey);
+        }
+    } else {
+        m_anyMoveFailed = true;
+        if (!m_failedMovePaths.contains(item.stagedFile, Qt::CaseInsensitive)) {
+            m_failedMovePaths.append(item.stagedFile);
+        }
+    }
+}
+
+void ProcessRunner::enqueueOrValidateStagedFile(const PendingValidationItem &item) {
+    const QString srcKey = pathKey(item.stagedFile);
+    if (m_promotedSourceKeys.contains(srcKey)) {
+        return;
+    }
+
+    const QFileInfo fi(item.stagedFile);
+    if (!fi.exists() || !fi.isFile() || fi.size() <= 0) {
+        applyValidationOutcome(item, ValidationOutcome::ProvenInvalid,
+                               QStringLiteral("готовый файл отсутствует или пуст (0 байт)"));
+        return;
+    }
+
+    if (m_isThumbnailMode) {
+        QString reason;
+        const ValidationOutcome out = validateThumbnailFile(item.stagedFile, &reason);
+        applyValidationOutcome(item, out, reason);
+        return;
+    }
+
+    if (!m_hasCropSection) {
+        applyValidationOutcome(item, ValidationOutcome::Valid, QString());
+        return;
+    }
+
+    if (m_queuedValidationKeys.contains(srcKey)) {
+        return;
+    }
+    m_queuedValidationKeys.insert(srcKey);
+    m_pendingValidations.append(item);
+    startNextAsyncValidation();
+}
+
+void ProcessRunner::startNextAsyncValidation() {
+    if (m_probeInFlight || m_isCancelled || m_isCancelling || m_destroying || m_sessionFinalized) {
+        return;
+    }
+
+    while (!m_pendingValidations.isEmpty()) {
+        PendingValidationItem next = m_pendingValidations.takeFirst();
+        if (next.sourceDurationSec <= 0.0 && m_observedInputDurationSec > 0.0) {
+            next.sourceDurationSec = m_observedInputDurationSec;
+        }
+
+        const QFileInfo fi(next.stagedFile);
+        if (!fi.exists() || !fi.isFile() || fi.size() <= 0) {
+            applyValidationOutcome(next, ValidationOutcome::ProvenInvalid,
+                                   QStringLiteral("готовый файл отсутствует или пуст (0 байт)"));
+            continue;
+        }
+
+        const QString ffprobeExe = resolveFfToolExecutable(QStringLiteral("ffprobe.exe"));
+        if (ffprobeExe.isEmpty()) {
+            applyValidationOutcome(next, ValidationOutcome::CannotVerify,
+                                   QStringLiteral("не найден ffprobe.exe — обрезанный файл сохранён без проверки"));
+            continue;
+        }
+
+        m_activeProbeItem = next;
+        m_probeInFlight = true;
+        m_inProbeStartCall = true;
+        m_probeJobAttached = false;
+        m_currentProbeTimedOut = false;
+        m_probePausedRemainingMs = 0;
+
+        initNtApis();
+        m_probeStartedSuspended = (g_NtResumeProcess != nullptr) && (m_jobObject != nullptr);
+        if (m_probeStartedSuspended) {
+            m_probeProcess->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) {
+                a->flags |= CREATE_SUSPENDED;
+            });
+        } else {
+            m_probeProcess->setCreateProcessArgumentsModifier({});
+        }
+
+        DWORD prevErrMode = 0;
+        const BOOL savedErrMode = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &prevErrMode);
+        m_probeProcess->start(ffprobeExe, {
+            QStringLiteral("-v"), QStringLiteral("error"),
+            QStringLiteral("-print_format"), QStringLiteral("json"),
+            QStringLiteral("-show_format"),
+            QStringLiteral("-show_streams"),
+            QDir::toNativeSeparators(next.stagedFile)
+        });
+        if (savedErrMode) {
+            SetThreadErrorMode(prevErrMode, nullptr);
+        }
+        m_inProbeStartCall = false;
+
+        if (m_probeProcess->state() == QProcess::NotRunning) {
+            m_probeInFlight = false;
+            if (m_probeTimeoutTimer) m_probeTimeoutTimer->stop();
+            applyValidationOutcome(next, ValidationOutcome::CannotVerify,
+                                   QStringLiteral("не удалось запустить ffprobe.exe — обрезанный файл сохранён без проверки"));
+            continue;
+        }
+
+        attachProbeToJobAndResume();
+        m_probeProcess->closeWriteChannel();
+
+        if (!m_probeJobAttached && m_probeProcess->state() != QProcess::NotRunning) {
+            QTimer::singleShot(0, this, [this]() {
+                attachProbeToJobAndResume();
+                if (!m_probeJobAttached && m_probeProcess->state() != QProcess::NotRunning && m_probeStartedSuspended) {
+                    m_probeProcess->kill();
+                }
+            });
+        }
+
+        const int timeoutMs = effectiveFfprobeTimeoutMs();
+        if (m_isPaused) {
+            // Suspend newly launched probe if session is currently paused
+            suspendProcessTree();
+            m_probePausedRemainingMs = timeoutMs;
+        } else {
+            m_probeTimeoutTimer->start(timeoutMs);
+        }
+        return;
+    }
+
+    if (m_waitingForAsyncValidation && !m_sessionFinalized && !m_isCancelled) {
+        m_waitingForAsyncValidation = false;
+        finalizeSession(m_pendingMainExitCode, m_pendingMainExitStatus);
+    }
+}
+
+void ProcessRunner::onProbeProcessStarted() {
+    attachProbeToJobAndResume();
+}
+
+void ProcessRunner::attachProbeToJobAndResume() {
+    if (m_probeJobAttached || !m_probeProcess) return;
+    const qint64 pid64 = m_probeProcess->processId();
+    if (pid64 <= 0) return;
+    m_probeJobAttached = true;
+
+    HANDLE hProcess = OpenProcess(
+        PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE,
+        static_cast<DWORD>(pid64));
+    if (hProcess) {
+        if (m_jobObject) {
+            AssignProcessToJobObject(static_cast<HANDLE>(m_jobObject), hProcess);
+        }
+        if (m_probeStartedSuspended && g_NtResumeProcess) {
+            g_NtResumeProcess(hProcess);
+        }
+        CloseHandle(hProcess);
+    } else if (m_probeStartedSuspended) {
+        m_probeProcess->kill();
+    }
+}
+
+void ProcessRunner::onProbeTimeout() {
+    if (!m_probeInFlight || !m_probeProcess) return;
+    m_currentProbeTimedOut = true;
+    const qint64 probePid = m_probeProcess->processId();
+    if (probePid > 0) {
+        killProcessTree(static_cast<unsigned long>(probePid));
+    }
+    if (m_probeProcess->state() != QProcess::NotRunning) {
+        m_probeProcess->kill();
+        return;
+    }
+    // Process already exited without emitting finished (e.g. failed during Starting)
+    const PendingValidationItem item = m_activeProbeItem;
+    m_probeInFlight = false;
+    m_currentProbeTimedOut = false;
+    if (!m_sessionFinalized && !m_isCancelled) {
+        applyValidationOutcome(item, ValidationOutcome::CannotVerify,
+                               QStringLiteral("превышено время ожидания ffprobe — обрезанный файл сохранён без проверки"));
+        startNextAsyncValidation();
+    }
+}
+
+void ProcessRunner::onProbeProcessErrorOccurred(QProcess::ProcessError error) {
+    Q_UNUSED(error);
+    if (m_inProbeStartCall || !m_probeInFlight) {
+        return;
+    }
+    // If m_probeProcess is still Running/Starting, onProbeProcessFinished will fire and handle it.
+    if (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning) {
+        return;
+    }
+    if (m_probeTimeoutTimer) m_probeTimeoutTimer->stop();
+    const PendingValidationItem failedItem = m_activeProbeItem;
+    m_probeInFlight = false;
+    QTimer::singleShot(0, this, [this, failedItem]() {
+        if (m_sessionFinalized || m_isCancelled) {
+            if (m_isCancelled && !m_sessionFinalized &&
+                (!m_process || m_process->state() == QProcess::NotRunning) &&
+                (!m_probeProcess || m_probeProcess->state() == QProcess::NotRunning)) {
+                finalizeSession(-1, QProcess::CrashExit);
+            }
+            return;
+        }
+        applyValidationOutcome(failedItem, ValidationOutcome::CannotVerify,
+                               QStringLiteral("не удалось запустить ffprobe.exe — обрезанный файл сохранён без проверки"));
+        startNextAsyncValidation();
+    });
+}
+
+void ProcessRunner::onProbeProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    if (m_probeTimeoutTimer) m_probeTimeoutTimer->stop();
+
+    if (m_isCancelled) {
+        m_probeInFlight = false;
+        if (!m_sessionFinalized && (!m_process || m_process->state() == QProcess::NotRunning)) {
+            finalizeSession(-1, QProcess::CrashExit);
+        }
+        return;
+    }
+
+    if (!m_probeInFlight || m_sessionFinalized) {
+        m_probeInFlight = false;
+        return;
+    }
+
+    const PendingValidationItem item = m_activeProbeItem;
+    const bool timedOut = m_currentProbeTimedOut;
+    m_probeInFlight = false;
+    m_currentProbeTimedOut = false;
+
+    const QByteArray outBytes = m_probeProcess->readAllStandardOutput();
+    const QByteArray errBytes = m_probeProcess->readAllStandardError();
+
+    if (timedOut) {
+        applyValidationOutcome(item, ValidationOutcome::CannotVerify,
+                               QStringLiteral("превышено время ожидания ffprobe — обрезанный файл сохранён без проверки"));
+    } else {
+        QString reason;
+        const double srcDur = (item.sourceDurationSec > 0.0) ? item.sourceDurationSec : m_observedInputDurationSec;
+        const ValidationOutcome outcome = evaluateFfprobeOutput(exitCode, exitStatus, outBytes, errBytes, srcDur, &reason);
+        applyValidationOutcome(item, outcome, reason);
+    }
+
+    startNextAsyncValidation();
 }
 
 void ProcessRunner::onProcessStarted() {
@@ -1317,7 +2265,7 @@ void ProcessRunner::onProcessStarted() {
 
 void ProcessRunner::attachToJobAndResume() {
     if (m_jobAttached) return;
-    const qint64 pid64 = processId();
+    const qint64 pid64 = m_process ? m_process->processId() : 0;
     if (pid64 <= 0) return;
     m_jobAttached = true;
 
@@ -1343,6 +2291,11 @@ void ProcessRunner::attachToJobAndResume() {
 
 void ProcessRunner::promotePendingDoneEntries() {
     if (m_doneManifestPath.isEmpty()) return;
+    if (m_hasCropSection) {
+        // Defer cropped entries to async m_probeProcess validation inside m_jobObject.
+        m_doneReadOffset = 0;
+        return;
+    }
     QByteArray existing;
     if (!readFileSliceWin32(m_doneManifestPath, 0, existing)) {
         return;
@@ -1355,6 +2308,33 @@ void ProcessRunner::promotePendingDoneEntries() {
         for (const QString &rawPath : parsed.filePaths) {
             const QString staged = resolveReportedStagedFile(rawPath, m_stagingDir, m_effectiveStagingDir);
             if (staged.isEmpty()) continue;
+
+            QString valReason;
+            ValidationOutcome outcome = ValidationOutcome::Valid;
+            const QFileInfo fi(staged);
+            if (!fi.exists() || !fi.isFile() || fi.size() <= 0) {
+                outcome = ValidationOutcome::ProvenInvalid;
+                valReason = QStringLiteral("готовый файл отсутствует или пуст (0 байт)");
+            } else if (m_isThumbnailMode) {
+                outcome = validateThumbnailFile(staged, &valReason);
+            }
+
+            if (outcome == ValidationOutcome::ProvenInvalid) {
+                deleteFileWithRetryWin32(staged, 2);
+                m_hadValidationFailure = true;
+                m_validationFailureMessage = QStringLiteral("❌  Ошибка проверки готового файла: %1").arg(valReason);
+                emit logOutputEmitted(m_validationFailureMessage);
+                continue;
+            }
+            if (outcome == ValidationOutcome::CannotVerify) {
+                const QString warnMsg = QStringLiteral("⚠  Не удалось полностью проверить готовый файл: %1").arg(valReason);
+                m_lastVerificationWarning = warnMsg;
+                emit logOutputEmitted(warnMsg);
+                ParsedProgress warnProg;
+                warnProg.type = ProgressType::Warning;
+                warnProg.statusMessage = warnMsg;
+                emit progressUpdated(warnProg);
+            }
             QString movedTo;
             if (moveStagedFileNoOverwrite(staged, m_outputDir, &movedTo)) {
                 m_promotedSourceKeys.insert(pathKey(staged));
@@ -1377,13 +2357,111 @@ void ProcessRunner::promotePendingDoneEntries() {
     m_doneReadOffset = 0;
 }
 
+void ProcessRunner::promoteFinishedFilesOnCancel() {
+    if (m_stagingDir.isEmpty() || m_outputDir.isEmpty()) {
+        m_pendingValidations.clear();
+        m_queuedValidationKeys.clear();
+        m_activeProbeItem = PendingValidationItem{};
+        return;
+    }
+
+    QStringList candidates;
+    QSet<QString> seenKeys;
+    QSet<QString> fromDoneKeys;
+    auto addCandidate = [&](const QString &rawPath, bool reportedInDone) {
+        if (rawPath.isEmpty()) return;
+        const QString staged = resolveReportedStagedFile(rawPath, m_stagingDir, m_effectiveStagingDir);
+        if (staged.isEmpty()) return;
+        const QString key = pathKey(staged);
+        if (m_promotedSourceKeys.contains(key)) return;
+        if (reportedInDone) {
+            fromDoneKeys.insert(key);
+        }
+        if (seenKeys.contains(key)) return;
+        seenKeys.insert(key);
+        candidates.append(staged);
+    };
+
+    if (!m_doneManifestPath.isEmpty()) {
+        QByteArray raw;
+        if (readFileSliceWin32(m_doneManifestPath, 0, raw) && !raw.isEmpty()) {
+            const QStringList lines = QString::fromUtf8(raw).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString &line : lines) {
+                const DoneLineParsed parsed = parseDoneLine(line);
+                for (const QString &p : parsed.filePaths) {
+                    addCandidate(p, true);
+                }
+            }
+        }
+    }
+    if (!m_activeProbeItem.stagedFile.isEmpty()) {
+        addCandidate(m_activeProbeItem.stagedFile, false);
+    }
+    for (const PendingValidationItem &item : m_pendingValidations) {
+        addCandidate(item.stagedFile, false);
+    }
+
+    m_pendingValidations.clear();
+    m_queuedValidationKeys.clear();
+    m_activeProbeItem = PendingValidationItem{};
+
+    for (const QString &stagedFile : candidates) {
+        const QFileInfo fi(stagedFile);
+        if (!fi.exists() || !fi.isFile() || fi.size() <= 0) {
+            continue;
+        }
+        const QString srcKey = pathKey(stagedFile);
+        const QString fn = fi.fileName();
+        if (isInternalControlFileName(fn) ||
+            fn.startsWith(kFallbackSrcPrefix, Qt::CaseInsensitive)) {
+            continue;
+        }
+        if (!fromDoneKeys.contains(srcKey) &&
+            (fn.endsWith(QStringLiteral(".part"), Qt::CaseInsensitive) ||
+             fn.endsWith(QStringLiteral(".ytdl"), Qt::CaseInsensitive) ||
+             fn.contains(QStringLiteral(".part-Frag"), Qt::CaseInsensitive) ||
+             fn.contains(QStringLiteral(".temp."), Qt::CaseInsensitive))) {
+            continue;
+        }
+
+        QString movedTo;
+        if (moveStagedFileNoOverwrite(stagedFile, m_outputDir, &movedTo)) {
+            m_promotedSourceKeys.insert(srcKey);
+            ++m_promotedCount;
+            if (!m_fallbackTrimmedTargetPath.isEmpty() && pathKey(m_fallbackTrimmedTargetPath) == srcKey) {
+                m_fallbackTrimmedTargetPath.clear();
+            }
+            if (m_hasCropSection || m_isThumbnailMode) {
+                const QString warnMsg = QStringLiteral(
+                    "⚠  Отмена загрузки: готовый файл сохранён без проверки: %1")
+                    .arg(QFileInfo(movedTo).fileName());
+                m_lastVerificationWarning = warnMsg;
+                emit logOutputEmitted(warnMsg);
+            }
+        } else {
+            m_anyMoveFailed = true;
+            if (!m_failedMovePaths.contains(stagedFile, Qt::CaseInsensitive)) {
+                m_failedMovePaths.append(stagedFile);
+            }
+        }
+    }
+}
+
 bool ProcessRunner::pause() {
-    if (m_process->state() == QProcess::NotRunning || m_isPaused || m_isCancelling || m_cleanupInProgress) {
+    const bool anyProcessActive =
+        (m_process && m_process->state() != QProcess::NotRunning) ||
+        (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning);
+    if (!anyProcessActive || m_isPaused || m_isCancelling || m_cleanupInProgress) {
         return false;
     }
     if (!suspendProcessTree()) {
         releaseSuspendedHandles(true);
         return false;
+    }
+
+    if (m_probeTimeoutTimer && m_probeTimeoutTimer->isActive()) {
+        m_probePausedRemainingMs = qMax(100, m_probeTimeoutTimer->remainingTime());
+        m_probeTimeoutTimer->stop();
     }
 
     m_isPaused = true;
@@ -1397,10 +2475,18 @@ bool ProcessRunner::pause() {
 }
 
 bool ProcessRunner::resume() {
-    if (m_process->state() == QProcess::NotRunning || !m_isPaused) return false;
+    const bool anyProcessActive =
+        (m_process && m_process->state() != QProcess::NotRunning) ||
+        (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning);
+    if ((!anyProcessActive && m_suspendedHandles.isEmpty()) || !m_isPaused) return false;
 
     releaseSuspendedHandles(true);
     m_isPaused = false;
+    if (m_probeInFlight && m_probeProcess && m_probeProcess->state() != QProcess::NotRunning) {
+        const int resumeMs = (m_probePausedRemainingMs > 0) ? m_probePausedRemainingMs : effectiveFfprobeTimeoutMs();
+        m_probePausedRemainingMs = 0;
+        m_probeTimeoutTimer->start(resumeMs);
+    }
     emit pauseStateChanged(false);
 
     ParsedProgress prog;
@@ -1412,28 +2498,41 @@ bool ProcessRunner::resume() {
 
 void ProcessRunner::cancel() {
     if (m_isCancelling || m_cleanupInProgress || m_sessionFinalized) return;
-    if (m_process->state() == QProcess::NotRunning && !m_isPaused) return;
+    if (!isRunning() && !m_isPaused) return;
 
     m_isCancelled = true;
     m_isCancelling = true;
+    m_waitingForAsyncValidation = false;
+    if (m_probeTimeoutTimer) m_probeTimeoutTimer->stop();
+    m_probeInFlight = false;
+    cancelFallbackHeadRequest();
     releaseSuspendedHandles(true);
     m_isPaused = false;
 
-    const qint64 pid = processId();
+    const qint64 mainPid = m_process ? m_process->processId() : 0;
+    const qint64 probePid = m_probeProcess ? m_probeProcess->processId() : 0;
     if (m_jobObject) {
         TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
     }
-    if (pid > 0) {
-        killProcessTree(static_cast<unsigned long>(pid));
+    if (mainPid > 0) {
+        killProcessTree(static_cast<unsigned long>(mainPid));
     }
-    if (m_process->state() != QProcess::NotRunning) {
+    if (probePid > 0) {
+        killProcessTree(static_cast<unsigned long>(probePid));
+    }
+    if (m_process && m_process->state() != QProcess::NotRunning) {
         m_process->kill();
+    }
+    if (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning) {
+        m_probeProcess->kill();
     }
 
     m_cancelWatchdogStage = 0;
     m_cancelWatchdog->start(3000);
 
-    if (m_process->state() == QProcess::NotRunning) {
+    const bool mainStopped = (!m_process || m_process->state() == QProcess::NotRunning);
+    const bool probeStopped = (!m_probeProcess || m_probeProcess->state() == QProcess::NotRunning);
+    if (mainStopped && probeStopped) {
         QTimer::singleShot(0, this, [this]() {
             finalizeSession(-1, QProcess::CrashExit);
         });
@@ -1444,15 +2543,22 @@ void ProcessRunner::onCancelWatchdog() {
     if (m_sessionFinalized) return;
     if (m_cancelWatchdogStage == 0) {
         m_cancelWatchdogStage = 1;
-        const qint64 pid = processId();
+        const qint64 mainPid = m_process ? m_process->processId() : 0;
+        const qint64 probePid = m_probeProcess ? m_probeProcess->processId() : 0;
         if (m_jobObject) {
             TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
         }
-        if (pid > 0) {
-            killProcessTree(static_cast<unsigned long>(pid));
+        if (mainPid > 0) {
+            killProcessTree(static_cast<unsigned long>(mainPid));
         }
-        if (m_process->state() != QProcess::NotRunning) {
+        if (probePid > 0) {
+            killProcessTree(static_cast<unsigned long>(probePid));
+        }
+        if (m_process && m_process->state() != QProcess::NotRunning) {
             m_process->kill();
+        }
+        if (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning) {
+            m_probeProcess->kill();
         }
         m_cancelWatchdog->start(3000);
         return;
@@ -1527,10 +2633,17 @@ void ProcessRunner::finishStagingRemoval(bool removed) {
 void ProcessRunner::collectPendingOutput() {
     m_stdoutBuffer += decodeProcessOutput(m_process->readAllStandardOutput());
     m_stderrBuffer += decodeProcessOutput(m_process->readAllStandardError());
+    const bool procStopped = (!m_process || m_process->state() == QProcess::NotRunning);
     if (!m_stdoutBuffer.trimmed().isEmpty()) {
+        if (procStopped && !m_stdoutBuffer.endsWith(QLatin1Char('\n')) && !m_stdoutBuffer.endsWith(QLatin1Char('\r'))) {
+            m_stdoutBuffer.append(QLatin1Char('\n'));
+        }
         processLineBuffer(m_stdoutBuffer, false);
     }
     if (!m_stderrBuffer.trimmed().isEmpty()) {
+        if (procStopped && !m_stderrBuffer.endsWith(QLatin1Char('\n')) && !m_stderrBuffer.endsWith(QLatin1Char('\r'))) {
+            m_stderrBuffer.append(QLatin1Char('\n'));
+        }
         processLineBuffer(m_stderrBuffer, true);
     }
 }
@@ -1583,30 +2696,38 @@ void ProcessRunner::processReportedFinishedFiles(bool isFinalFlush) {
     const QStringList lines = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     for (const QString &line : lines) {
         const DoneLineParsed parsed = parseDoneLine(line);
+        const double srcDur = (parsed.sourceDurationSec > 0.0)
+            ? parsed.sourceDurationSec
+            : m_observedInputDurationSec;
         for (const QString &rawPath : parsed.filePaths) {
             const QString stagedFile = resolveReportedStagedFile(rawPath, m_stagingDir, m_effectiveStagingDir);
             if (stagedFile.isEmpty()) {
                 continue;
             }
-            const QString srcKey = pathKey(stagedFile);
-            if (m_promotedSourceKeys.contains(srcKey)) {
-                continue;
-            }
-            QString movedTo;
-            if (moveStagedFileNoOverwrite(stagedFile, m_outputDir, &movedTo)) {
-                m_promotedSourceKeys.insert(srcKey);
-                ++m_promotedCount;
-                if (m_isThumbnailMode && !parsed.archiveKey.isEmpty()) {
-                    appendUtf8LineWin32(m_archiveFilePath, parsed.archiveKey);
-                }
-            } else {
-                m_anyMoveFailed = true;
-                if (!m_failedMovePaths.contains(stagedFile, Qt::CaseInsensitive)) {
-                    m_failedMovePaths.append(stagedFile);
-                }
-            }
+            PendingValidationItem item;
+            item.stagedFile = stagedFile;
+            item.archiveKey = parsed.archiveKey;
+            item.sourceDurationSec = srcDur;
+            enqueueOrValidateStagedFile(item);
         }
     }
+}
+
+void ProcessRunner::cleanupFallbackArtifactsInStaging(bool deleteTrimmedTarget) {
+    if (!m_fallbackFullSourcePath.isEmpty()) {
+        deleteFileWithRetryWin32(m_fallbackFullSourcePath, 3);
+        m_fallbackFullSourcePath.clear();
+    }
+    if (deleteTrimmedTarget && !m_fallbackTrimmedTargetPath.isEmpty()) {
+        deleteFileWithRetryWin32(m_fallbackTrimmedTargetPath, 3);
+        m_fallbackTrimmedTargetPath.clear();
+    }
+    if (m_stagingDir.isEmpty() || !isDirectSafeStagingChild(m_stagingDir, m_outputDir)) {
+        return;
+    }
+    deleteFileWithRetryWin32(m_stagingDir + QLatin1Char('/') + kFullSrcDoneFileName, 3);
+    // Remove all _umlsrc_* files (including _umlsrc_*.part, _umlsrc_*.ytdl, _umlsrc_*.part-Frag*, etc.)
+    deletePrefixedFilesNoFollowWin32(m_stagingDir, kFallbackSrcPrefix, 3);
 }
 
 void ProcessRunner::cleanupStagingOnError() {
@@ -1636,6 +2757,458 @@ void ProcessRunner::cleanupStagingOnError() {
     }
 }
 
+void ProcessRunner::removeZeroBytePartFilesInStaging() {
+    if (m_stagingDir.isEmpty()) return;
+    const QDir dir(m_stagingDir);
+    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (const QFileInfo &fi : entries) {
+        const QString name = fi.fileName();
+        if (isInternalControlFileName(name) || isReparsePointWin32(fi.absoluteFilePath())) {
+            continue;
+        }
+        if ((name.endsWith(QStringLiteral(".part"), Qt::CaseInsensitive) ||
+             name.endsWith(QStringLiteral(".ytdl"), Qt::CaseInsensitive)) &&
+            fi.size() == 0) {
+            deleteFileWithRetryWin32(fi.absoluteFilePath(), 2);
+        }
+    }
+}
+
+bool ProcessRunner::canStartDirectMediaTrimFallback(int exitCode, QProcess::ExitStatus exitStatus) const {
+    if (m_runPhase != RunPhase::PrimaryYtDlp) return false;
+    if (m_isCancelled || m_isCancelling || m_destroying) return false;
+    if (exitStatus != QProcess::NormalExit || exitCode == 0) return false;
+    if (!m_hasCropSection || m_isThumbnailMode || m_isPlaylist) return false;
+    if (m_promotedCount != 0 || m_anyMoveFailed || m_stagingDir.isEmpty() || m_originalArgs.isEmpty()) return false;
+    if (!m_sawGenericExtractor || m_sawNonGenericExtractor || m_sawNonDirectProtocol || m_sawYoutubeSession) {
+        return false;
+    }
+    if (!m_sawFfmpegDownloaderFailure || m_sawHttpError || m_sawHttp403) {
+        return false;
+    }
+    if (!isDirectSingleMediaUrl(m_targetUrl)) {
+        return false;
+    }
+    return !resolveFfToolExecutable(QStringLiteral("ffmpeg.exe")).isEmpty();
+}
+
+qint64 ProcessRunner::estimateTrimmedOutputBytes(qint64 sourceBytes) const {
+    const double startSec = (m_cropStartSec > 0.0 && std::isfinite(m_cropStartSec)) ? m_cropStartSec : 0.0;
+    const double cropWindowSec = (m_cropEndSec > 0.0 && std::isfinite(m_cropEndSec) && m_cropEndSec > startSec)
+        ? (m_cropEndSec - startSec)
+        : -1.0;
+
+    if (m_isAudioMode) {
+        if (cropWindowSec > 0.0) {
+            // MP3 -q:a 0 peaks below 320 kbps (~40 KiB/s); reserve 48 KiB/s + 2 MiB container/ID3 margin.
+            const double est = std::ceil(cropWindowSec * 48.0 * 1024.0) + (2.0 * 1024.0 * 1024.0);
+            if (est >= static_cast<double>(LLONG_MAX / 4)) return LLONG_MAX / 4;
+            return static_cast<qint64>(est);
+        }
+        if (sourceBytes > 0) {
+            return std::max<qint64>(sourceBytes / 2, 4LL * 1024 * 1024);
+        }
+        return CommandBuilder::kMinFreeDiskBytes;
+    }
+
+    if (sourceBytes > 0) {
+        if (cropWindowSec > 0.0) {
+            // Reserve up to 8 MiB/s (64 Mbps) for finite video clips, bounded by sourceBytes and >= 10% of sourceBytes.
+            const double rateEst = std::ceil(cropWindowSec * 8.0 * 1024.0 * 1024.0);
+            const qint64 rateBytes = (rateEst >= static_cast<double>(LLONG_MAX / 4))
+                ? (LLONG_MAX / 4)
+                : static_cast<qint64>(rateEst);
+            return std::max<qint64>(std::min<qint64>(sourceBytes, rateBytes), sourceBytes / 10);
+        }
+        // end=inf: trimmed output can be nearly as large as the full source.
+        return sourceBytes;
+    }
+
+    return CommandBuilder::kMinFreeDiskBytes;
+}
+
+qint64 ProcessRunner::computeFallbackRequiredDiskBytes(qint64 sourceBytes) const {
+    if (sourceBytes > 0) {
+        const qint64 trimmedEst = estimateTrimmedOutputBytes(sourceBytes);
+        return saturatingAddInt64(saturatingAddInt64(sourceBytes, trimmedEst), CommandBuilder::kMinFreeDiskBytes);
+    }
+    return saturatingAddInt64(CommandBuilder::kMinFreeDiskBytes, CommandBuilder::kMinFreeDiskBytes);
+}
+
+bool ProcessRunner::checkAvailableDiskSpaceForStage(qint64 requiredBytes, QString *outErrorMessage) const {
+    const QString probeDir = !m_stagingDir.isEmpty() ? m_stagingDir : m_outputDir;
+    if (probeDir.isEmpty()) {
+        return true;
+    }
+    const QStorageInfo storage(probeDir);
+    if (!storage.isValid() || !storage.isReady()) {
+        return true;
+    }
+    const qint64 avail = storage.bytesAvailable();
+    if (CommandBuilder::hasEnoughDiskSpace(avail, requiredBytes)) {
+        return true;
+    }
+    if (outErrorMessage) {
+        const qint64 availMb = qMax<qint64>(0, avail / (1024LL * 1024LL));
+        const qint64 reqMb = qMax<qint64>(1, (requiredBytes + (1024LL * 1024LL - 1)) / (1024LL * 1024LL));
+        *outErrorMessage = QStringLiteral(
+            "❌  Недостаточно свободного места на диске для скачивания источника и локальной обрезки "
+            "(%1 МБ доступно, требуется не менее %2 МБ)")
+            .arg(availMb)
+            .arg(reqMb);
+    }
+    return false;
+}
+
+void ProcessRunner::cancelFallbackHeadRequest() {
+    if (m_headTimeoutTimer) {
+        m_headTimeoutTimer->stop();
+    }
+    if (m_headReply) {
+        m_headReply->disconnect(this);
+        m_headReply->abort();
+        m_headReply->deleteLater();
+        m_headReply = nullptr;
+    }
+}
+
+void ProcessRunner::startFallbackPreflightHead() {
+    QString diskErr;
+    if (!checkAvailableDiskSpaceForStage(computeFallbackRequiredDiskBytes(-1), &diskErr)) {
+        cleanupFallbackArtifactsInStaging(true);
+        removeZeroBytePartFilesInStaging();
+        m_phaseTransitionInProgress = false;
+        emit logOutputEmitted(diskErr);
+        ParsedProgress errProg;
+        errProg.type = ProgressType::Error;
+        errProg.isError = true;
+        errProg.statusMessage = diskErr;
+        emit progressUpdated(errProg);
+        finalizeSession(1, QProcess::NormalExit);
+        return;
+    }
+
+    cancelFallbackHeadRequest();
+    m_knownFallbackSourceBytes = -1;
+    m_runPhase = RunPhase::FallbackPreflightHead;
+
+    if (!m_netManager) {
+        m_netManager = new QNetworkAccessManager(this);
+    }
+    const QUrl targetQurl(m_targetUrl);
+    const QString hostLower = targetQurl.host().toLower();
+    if (hostLower == QStringLiteral("127.0.0.1") ||
+        hostLower == QStringLiteral("localhost") ||
+        hostLower == QStringLiteral("::1")) {
+        m_netManager->setProxy(QNetworkProxy::NoProxy);
+    } else {
+        m_netManager->setProxy(QNetworkProxy::DefaultProxy);
+    }
+
+    QNetworkRequest req{targetQurl};
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setRawHeader("User-Agent",
+                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+    m_headReply = m_netManager->head(req);
+    connect(m_headReply, &QNetworkReply::finished, this, &ProcessRunner::onFallbackHeadFinished);
+    m_headTimeoutTimer->start(3000);
+    m_phaseTransitionInProgress = false;
+}
+
+void ProcessRunner::onFallbackHeadTimeout() {
+    if (!m_headReply) return;
+    // Aborting triggers QNetworkReply::finished -> onFallbackHeadFinished()
+    m_headReply->abort();
+}
+
+void ProcessRunner::onFallbackHeadFinished() {
+    if (m_headTimeoutTimer) {
+        m_headTimeoutTimer->stop();
+    }
+    QNetworkReply *reply = m_headReply;
+    m_headReply = nullptr;
+    if (!reply) {
+        return;
+    }
+
+    qint64 contentLen = -1;
+    if (reply->error() == QNetworkReply::NoError) {
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (httpStatus >= 200 && httpStatus < 300) {
+            const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
+            if (lenVar.isValid()) {
+                bool ok = false;
+                const qint64 parsed = lenVar.toLongLong(&ok);
+                if (ok && parsed > 0) {
+                    contentLen = parsed;
+                }
+            }
+        }
+    }
+    reply->deleteLater();
+
+    if (m_sessionFinalized || m_isCancelled) {
+        return;
+    }
+
+    m_knownFallbackSourceBytes = contentLen;
+    QString diskErr;
+    if (!checkAvailableDiskSpaceForStage(computeFallbackRequiredDiskBytes(contentLen), &diskErr)) {
+        cleanupFallbackArtifactsInStaging(true);
+        removeZeroBytePartFilesInStaging();
+        emit logOutputEmitted(diskErr);
+        ParsedProgress errProg;
+        errProg.type = ProgressType::Error;
+        errProg.isError = true;
+        errProg.statusMessage = diskErr;
+        emit progressUpdated(errProg);
+        finalizeSession(1, QProcess::NormalExit);
+        return;
+    }
+
+    if (!startFallbackFullDownload()) {
+        cleanupFallbackArtifactsInStaging(true);
+        removeZeroBytePartFilesInStaging();
+        finalizeSession(1, QProcess::NormalExit);
+    }
+}
+
+void ProcessRunner::abortFallbackForInsufficientDisk(const QString &errorMessage) {
+    if (m_sessionFinalized || m_isCancelled) {
+        return;
+    }
+    m_fallbackDiskAbortTriggered = true;
+    m_fallbackDiskAbortError = errorMessage;
+
+    const qint64 pid = m_process ? m_process->processId() : 0;
+    if (pid > 0) {
+        killProcessTree(static_cast<unsigned long>(pid));
+    }
+    if (m_process && m_process->state() != QProcess::NotRunning) {
+        m_process->kill();
+    } else {
+        cleanupFallbackArtifactsInStaging(true);
+        removeZeroBytePartFilesInStaging();
+        emit logOutputEmitted(errorMessage);
+        ParsedProgress errProg;
+        errProg.type = ProgressType::Error;
+        errProg.isError = true;
+        errProg.statusMessage = errorMessage;
+        emit progressUpdated(errProg);
+        finalizeSession(1, QProcess::NormalExit);
+    }
+}
+
+bool ProcessRunner::startFallbackFullDownload() {
+    if (m_stagingDir.isEmpty() || m_originalArgs.isEmpty()) {
+        return false;
+    }
+    cleanupFallbackArtifactsInStaging(true);
+    removeZeroBytePartFilesInStaging();
+    if (!m_doneManifestPath.isEmpty()) {
+        deleteFileWithRetryWin32(m_doneManifestPath, 2);
+    }
+    m_doneReadOffset = 0;
+
+    QStringList step2aArgs;
+    const QStringList origTail = m_originalArgs.mid(1);
+    bool hasOutFlag = false;
+    QString fallbackOutTemplate = m_relativeOutputTemplate.isEmpty()
+        ? QStringLiteral("%(title).120s.%(ext)s")
+        : m_relativeOutputTemplate;
+    {
+        const QString normTpl = QDir::fromNativeSeparators(fallbackOutTemplate);
+        const int slashIdx = normTpl.lastIndexOf(QLatin1Char('/'));
+        if (slashIdx >= 0) {
+            fallbackOutTemplate = QDir::toNativeSeparators(
+                normTpl.left(slashIdx + 1) + kFallbackSrcPrefix + normTpl.mid(slashIdx + 1));
+        } else {
+            fallbackOutTemplate = kFallbackSrcPrefix + fallbackOutTemplate;
+        }
+    }
+
+    for (int i = 0; i < origTail.size(); ++i) {
+        const QString &a = origTail[i];
+        if (a == QStringLiteral("--download-sections") ||
+            a == QStringLiteral("--audio-format") ||
+            a == QStringLiteral("--audio-quality") ||
+            a == QStringLiteral("--convert-thumbnails") ||
+            a == QStringLiteral("--merge-output-format")) {
+            ++i;
+            continue;
+        }
+        if (a == QStringLiteral("--force-keyframes-at-cuts") ||
+            a == QStringLiteral("-x") ||
+            a == QStringLiteral("--extract-audio") ||
+            a == QStringLiteral("--embed-thumbnail") ||
+            a == QStringLiteral("--no-embed-thumbnail") ||
+            a == QStringLiteral("--write-thumbnail") ||
+            a == QStringLiteral("--no-write-thumbnail")) {
+            continue;
+        }
+        if (a == QStringLiteral("-o") && i + 1 < origTail.size()) {
+            step2aArgs << QStringLiteral("-o") << fallbackOutTemplate;
+            hasOutFlag = true;
+            ++i;
+            continue;
+        }
+        step2aArgs << a;
+    }
+
+    const QString effFullSrcManifest = QDir::toNativeSeparators(
+        QDir(m_effectiveStagingDir).filePath(kFullSrcDoneFileName));
+    QStringList injected = {
+        QStringLiteral("-P"), m_effectiveStagingDir,
+        QStringLiteral("--print-to-file"), QStringLiteral("after_move:filepath"), effFullSrcManifest
+    };
+    if (!hasOutFlag) {
+        injected << QStringLiteral("-o") << fallbackOutTemplate;
+    }
+
+    int insertPos = step2aArgs.size();
+    const int oIdx = step2aArgs.indexOf(QStringLiteral("-o"));
+    if (oIdx >= 0) {
+        insertPos = oIdx;
+    } else if (!step2aArgs.isEmpty() &&
+               (step2aArgs.last().startsWith(QStringLiteral("http://"), Qt::CaseInsensitive) ||
+                step2aArgs.last().startsWith(QStringLiteral("https://"), Qt::CaseInsensitive))) {
+        insertPos = step2aArgs.size() - 1;
+    }
+    for (int i = 0; i < injected.size(); ++i) {
+        step2aArgs.insert(insertPos + i, injected[i]);
+    }
+
+    m_aggregator.reset();
+    m_aggregator.setAudioOnly(false);
+
+    emit logOutputEmitted(QStringLiteral(
+        "🔄  Сервер не поддерживает потоковую обрезку (HTTP Range) — скачивание файла целиком для локальной обрезки..."));
+    ParsedProgress prog;
+    prog.type = ProgressType::ExtractingInfo;
+    prog.hasPercentage = true;
+    prog.percentage = 0.0;
+    prog.statusMessage = QStringLiteral("🔄  Докачка файла для локальной обрезки...");
+    emit progressUpdated(prog);
+
+    m_runPhase = RunPhase::FallbackFullDownload;
+    return startSubprocessInJob(m_originalArgs.first(), step2aArgs);
+}
+
+bool ProcessRunner::startFallbackLocalFfmpeg() {
+    if (m_stagingDir.isEmpty()) return false;
+    const QString fullSrcManifest = m_stagingDir + QLatin1Char('/') + kFullSrcDoneFileName;
+    QByteArray raw;
+    if (!readFileSliceWin32(fullSrcManifest, 0, raw) || raw.isEmpty()) {
+        return false;
+    }
+
+    QString resolvedSrc;
+    const QStringList lines = QString::fromUtf8(raw).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        const DoneLineParsed parsed = parseDoneLine(line);
+        for (const QString &p : parsed.filePaths) {
+            const QString cand = resolveReportedStagedFile(p, m_stagingDir, m_effectiveStagingDir);
+            if (!cand.isEmpty() && QFileInfo(cand).size() > 0) {
+                resolvedSrc = cand;
+                break;
+            }
+        }
+        if (!resolvedSrc.isEmpty()) break;
+    }
+    if (resolvedSrc.isEmpty()) {
+        return false;
+    }
+
+    m_fallbackFullSourcePath = resolvedSrc;
+
+    // Source is already written on disk; verify remaining free disk space for the trimmed output + safety margin.
+    const qint64 actualSourceBytes = QFileInfo(resolvedSrc).size();
+    const qint64 requiredRemaining = saturatingAddInt64(
+        estimateTrimmedOutputBytes(actualSourceBytes),
+        CommandBuilder::kMinFreeDiskBytes);
+    QString diskErr;
+    if (!checkAvailableDiskSpaceForStage(requiredRemaining, &diskErr)) {
+        emit logOutputEmitted(diskErr);
+        ParsedProgress errProg;
+        errProg.type = ProgressType::Error;
+        errProg.isError = true;
+        errProg.statusMessage = diskErr;
+        emit progressUpdated(errProg);
+        return false;
+    }
+
+    const QString ffmpegExe = resolveFfToolExecutable(QStringLiteral("ffmpeg.exe"));
+    if (ffmpegExe.isEmpty()) {
+        return false;
+    }
+
+    QString stem = QFileInfo(resolvedSrc).completeBaseName();
+    if (stem.startsWith(kFallbackSrcPrefix, Qt::CaseInsensitive)) {
+        stem = stem.mid(kFallbackSrcPrefix.length());
+    }
+    if (stem.isEmpty()) {
+        stem = QStringLiteral("trimmed");
+    }
+    const QString targetExt = m_isAudioMode ? QStringLiteral("mp3") : QStringLiteral("mp4");
+    m_fallbackTrimmedTargetPath = cleanAbsolutePath(
+        QDir(m_stagingDir).filePath(stem + QLatin1Char('.') + targetExt));
+    if (pathKey(m_fallbackTrimmedTargetPath) == pathKey(m_fallbackFullSourcePath)) {
+        m_fallbackTrimmedTargetPath = cleanAbsolutePath(
+            QDir(m_stagingDir).filePath(stem + QStringLiteral("_trimmed.") + targetExt));
+    }
+
+    // Use -loglevel info so FFmpeg emits Input #0 Duration: HH:MM:SS.xx for source-aware duration bounds.
+    QStringList ffmpegArgs = {
+        QStringLiteral("-hide_banner"),
+        QStringLiteral("-loglevel"), QStringLiteral("info"),
+        QStringLiteral("-nostdin"),
+        QStringLiteral("-y")
+    };
+    const double startSec = (m_cropStartSec > 0.0 && std::isfinite(m_cropStartSec)) ? m_cropStartSec : 0.0;
+    if (startSec > 0.0) {
+        ffmpegArgs << QStringLiteral("-ss") << QString::number(startSec, 'f', 3);
+    }
+    if (m_cropEndSec > 0.0 && std::isfinite(m_cropEndSec) && m_cropEndSec > startSec) {
+        ffmpegArgs << QStringLiteral("-t") << QString::number(m_cropEndSec - startSec, 'f', 3);
+    }
+    ffmpegArgs << QStringLiteral("-i") << QDir::toNativeSeparators(m_fallbackFullSourcePath);
+
+    if (m_isAudioMode) {
+        ffmpegArgs << QStringLiteral("-vn")
+                   << QStringLiteral("-c:a") << QStringLiteral("libmp3lame")
+                   << QStringLiteral("-q:a") << QStringLiteral("0");
+    } else {
+        ffmpegArgs << QStringLiteral("-map") << QStringLiteral("0:v:0")
+                   << QStringLiteral("-map") << QStringLiteral("0:a:0?")
+                   << QStringLiteral("-c:v") << QStringLiteral("libx264")
+                   << QStringLiteral("-preset") << QStringLiteral("veryfast")
+                   << QStringLiteral("-crf") << QStringLiteral("18")
+                   << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p")
+                   << QStringLiteral("-c:a") << QStringLiteral("aac")
+                   << QStringLiteral("-b:a") << QStringLiteral("192k")
+                   << QStringLiteral("-movflags") << QStringLiteral("+faststart");
+    }
+    ffmpegArgs << QDir::toNativeSeparators(m_fallbackTrimmedTargetPath);
+
+    m_observedInputDurationSec = -1.0;
+    m_aggregator.reset();
+    m_aggregator.setAudioOnly(m_isAudioMode);
+    if (m_cropStartSec >= 0.0 || m_cropEndSec > 0.0) {
+        m_aggregator.setCropRange(m_cropStartSec, m_cropEndSec);
+    }
+
+    emit logOutputEmitted(QStringLiteral("✂️  Выполняется локальная обрезка через FFmpeg..."));
+    ParsedProgress prog;
+    prog.type = ProgressType::Merger;
+    prog.isIndeterminate = true;
+    prog.statusMessage = QStringLiteral("✂️  Локальная обрезка скачанного файла...");
+    emit progressUpdated(prog);
+
+    m_runPhase = RunPhase::FallbackLocalFfmpeg;
+    return startSubprocessInJob(ffmpegExe, ffmpegArgs);
+}
+
 void ProcessRunner::onReadyReadStandardOutput() {
     if (m_isPaused) return;
     QByteArray data = m_process->readAllStandardOutput();
@@ -1658,13 +3231,66 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
 
         if (line.isEmpty()) continue;
 
-        // Intercept yt-dlp's internal --print-to-file announcement for .uml.done:
+        // Capture FFmpeg input container duration ("Duration: HH:MM:SS.xx, ...") during cropped runs.
+        if (isErrorStream && m_hasCropSection && !line.startsWith(QLatin1Char('['))) {
+            static const QRegularExpression rxFfmpegDuration(
+                QStringLiteral(R"(^Duration:\s*(\d{2,}):(\d{2}):(\d{2}(?:\.\d+)?)\s*(?:,|$))"));
+            const QRegularExpressionMatch dm = rxFfmpegDuration.match(line);
+            if (dm.hasMatch()) {
+                bool okH = false, okM = false, okS = false;
+                const double dur = dm.captured(1).toDouble(&okH) * 3600.0 +
+                                   dm.captured(2).toDouble(&okM) * 60.0 +
+                                   dm.captured(3).toDouble(&okS);
+                if (okH && okM && okS && std::isfinite(dur) && dur > m_observedInputDurationSec) {
+                    m_observedInputDurationSec = dur;
+                }
+            }
+        }
+
+        // Intercept yt-dlp's internal --print-to-file announcement for .uml.done / .uml.fullsrc:
         // promote the newly finished item immediately and keep internal bookkeeping out of UI/progress.
         if (!m_doneManifestPath.isEmpty() &&
             line.contains(kDoneFileName, Qt::CaseInsensitive) &&
             line.contains(QStringLiteral("Writing"), Qt::CaseInsensitive)) {
+            if (!isErrorStream && m_process) {
+                const QByteArray pendingErr = m_process->readAllStandardError();
+                if (!pendingErr.isEmpty()) {
+                    m_stderrBuffer += decodeProcessOutput(pendingErr);
+                    processLineBuffer(m_stderrBuffer, true);
+                }
+            }
             processReportedFinishedFiles(false);
             continue;
+        }
+        if (line.contains(kFullSrcDoneFileName, Qt::CaseInsensitive) &&
+            line.contains(QStringLiteral("Writing"), Qt::CaseInsensitive)) {
+            continue;
+        }
+
+        if (m_runPhase == RunPhase::PrimaryYtDlp) {
+            static const QRegularExpression rxTag(QStringLiteral(R"(^\[([A-Za-z][A-Za-z0-9_.:-]*)\]\s)"));
+            const QRegularExpressionMatch tagMatch = rxTag.match(line);
+            if (tagMatch.hasMatch()) {
+                const QString tagLower = tagMatch.captured(1).toLower();
+                if (tagLower == QStringLiteral("generic")) {
+                    m_sawGenericExtractor = true;
+                } else if (tagLower == QStringLiteral("hlsnative") ||
+                           tagLower == QStringLiteral("dashsegments")) {
+                    m_sawNonDirectProtocol = true;
+                } else if (!isKnownNonExtractorTag(tagLower)) {
+                    m_sawNonGenericExtractor = true;
+                }
+            }
+            if (line.contains(QStringLiteral("ffmpeg exited with code"), Qt::CaseInsensitive)) {
+                m_sawFfmpegDownloaderFailure = true;
+            }
+            if (line.contains(QStringLiteral("HTTP Error 4"), Qt::CaseInsensitive) ||
+                line.contains(QStringLiteral("HTTP Error 5"), Qt::CaseInsensitive) ||
+                line.contains(QStringLiteral("Unable to download webpage"), Qt::CaseInsensitive) ||
+                line.contains(QStringLiteral("Connection refused"), Qt::CaseInsensitive) ||
+                line.contains(QStringLiteral("URLError"), Qt::CaseInsensitive)) {
+                m_sawHttpError = true;
+            }
         }
 
         static QRegularExpression rxPlayItem(R"(\[download\]\s+Downloading\s+(?:video|item|file)\s+(\d+)\s+of\s+(\d+))", QRegularExpression::CaseInsensitiveOption);
@@ -1672,6 +3298,7 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
         if (playMatch.hasMatch()) {
             m_isPlaylist = true;
             processReportedFinishedFiles(false);
+            m_observedInputDurationSec = -1.0;
         }
 
         for (const QString &reportedPath : reportedFilePaths(line)) {
@@ -1688,6 +3315,36 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
         }
 
         ParsedProgress progress = m_aggregator.processLine(line);
+
+        // If HTTP HEAD before Step 2a did not reveal Content-Length, verify free disk space as soon
+        // as yt-dlp's Step 2a progress line reports total source size (for remaining source + trimmed output).
+        if (m_runPhase == RunPhase::FallbackFullDownload &&
+            !m_fallbackDiskAbortTriggered &&
+            m_knownFallbackSourceBytes <= 0 &&
+            !progress.sizeStr.isEmpty()) {
+            const double parsedTotal = DownloadProgressAggregator::parseBytes(progress.sizeStr);
+            if (parsedTotal > 0.0 && std::isfinite(parsedTotal)) {
+                const qint64 estSourceBytes = (parsedTotal >= static_cast<double>(LLONG_MAX / 4))
+                    ? (LLONG_MAX / 4)
+                    : static_cast<qint64>(std::ceil(parsedTotal));
+                m_knownFallbackSourceBytes = estSourceBytes;
+                const double pctDone = progress.hasPercentage ? qBound(0.0, progress.percentage, 100.0) : 0.0;
+                const qint64 writtenEst = static_cast<qint64>((static_cast<double>(estSourceBytes) * pctDone) / 100.0);
+                const qint64 remainingSource = qMax<qint64>(0, estSourceBytes - writtenEst);
+                const qint64 requiredRemaining = saturatingAddInt64(
+                    saturatingAddInt64(remainingSource, estimateTrimmedOutputBytes(estSourceBytes)),
+                    CommandBuilder::kMinFreeDiskBytes);
+                QString diskErr;
+                if (!checkAvailableDiskSpaceForStage(requiredRemaining, &diskErr)) {
+                    m_fallbackDiskAbortTriggered = true;
+                    m_fallbackDiskAbortError = diskErr;
+                    QTimer::singleShot(0, this, [this, diskErr]() {
+                        abortFallbackForInsufficientDisk(diskErr);
+                    });
+                    return;
+                }
+            }
+        }
 
         if (progress.type == ProgressType::IgnoredLine) {
             if (!m_jsRuntimeHintEmitted &&
@@ -1708,17 +3365,124 @@ void ProcessRunner::processLineBuffer(QString &buffer, bool isErrorStream) {
 }
 
 void ProcessRunner::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    if (m_sessionFinalized) {
+        return;
+    }
+
+    m_phaseTransitionInProgress = true;
+    collectPendingOutput();
+
+    if (m_isCancelled) {
+        m_phaseTransitionInProgress = false;
+        if (!m_probeProcess || m_probeProcess->state() == QProcess::NotRunning) {
+            finalizeSession(-1, QProcess::CrashExit);
+        }
+        return;
+    }
+
+    if (m_fallbackDiskAbortTriggered) {
+        cleanupFallbackArtifactsInStaging(true);
+        removeZeroBytePartFilesInStaging();
+        m_phaseTransitionInProgress = false;
+        const QString msg = m_fallbackDiskAbortError.isEmpty()
+            ? QStringLiteral("❌  Недостаточно свободного места на диске для скачивания источника и локальной обрезки")
+            : m_fallbackDiskAbortError;
+        emit logOutputEmitted(msg);
+        ParsedProgress errProg;
+        errProg.type = ProgressType::Error;
+        errProg.isError = true;
+        errProg.statusMessage = msg;
+        emit progressUpdated(errProg);
+        finalizeSession(1, QProcess::NormalExit);
+        return;
+    }
+
+    if (m_runPhase == RunPhase::PrimaryYtDlp &&
+        canStartDirectMediaTrimFallback(exitCode, exitStatus)) {
+        startFallbackPreflightHead();
+        return;
+    }
+
+    if (m_runPhase == RunPhase::FallbackFullDownload) {
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            if (startFallbackLocalFfmpeg()) {
+                m_phaseTransitionInProgress = false;
+                return;
+            }
+            cleanupFallbackArtifactsInStaging(true);
+            removeZeroBytePartFilesInStaging();
+            m_phaseTransitionInProgress = false;
+            finalizeSession(1, QProcess::NormalExit);
+            return;
+        }
+        cleanupFallbackArtifactsInStaging(true);
+        removeZeroBytePartFilesInStaging();
+        m_phaseTransitionInProgress = false;
+        finalizeSession((exitCode != 0) ? exitCode : 1, exitStatus);
+        return;
+    }
+
+    if (m_runPhase == RunPhase::FallbackLocalFfmpeg) {
+        cleanupFallbackArtifactsInStaging(false);
+        if (exitStatus == QProcess::NormalExit &&
+            exitCode == 0 &&
+            !m_fallbackTrimmedTargetPath.isEmpty() &&
+            QFileInfo::exists(m_fallbackTrimmedTargetPath)) {
+            const QString doneLine = (m_observedInputDurationSec > 0.0 && std::isfinite(m_observedInputDurationSec))
+                ? QStringLiteral("%1\t%2").arg(QString::number(m_observedInputDurationSec, 'f', 3), m_fallbackTrimmedTargetPath)
+                : m_fallbackTrimmedTargetPath;
+            writeUtf8LinesWin32(m_doneManifestPath, {doneLine});
+            m_doneReadOffset = 0;
+            processReportedFinishedFiles(true);
+            if (m_probeInFlight || !m_pendingValidations.isEmpty()) {
+                m_waitingForAsyncValidation = true;
+                m_pendingMainExitCode = 0;
+                m_pendingMainExitStatus = QProcess::NormalExit;
+                m_phaseTransitionInProgress = false;
+                return;
+            }
+            m_phaseTransitionInProgress = false;
+            finalizeSession(0, QProcess::NormalExit);
+            return;
+        }
+        cleanupFallbackArtifactsInStaging(true);
+        removeZeroBytePartFilesInStaging();
+        m_phaseTransitionInProgress = false;
+        finalizeSession((exitCode != 0) ? exitCode : 1, exitStatus);
+        return;
+    }
+
+    processReportedFinishedFiles(true);
+    if (m_probeInFlight || !m_pendingValidations.isEmpty()) {
+        m_waitingForAsyncValidation = true;
+        m_pendingMainExitCode = exitCode;
+        m_pendingMainExitStatus = exitStatus;
+        m_phaseTransitionInProgress = false;
+        return;
+    }
+
+    m_phaseTransitionInProgress = false;
     finalizeSession(exitCode, exitStatus);
 }
 
 void ProcessRunner::onProcessErrorOccurred(QProcess::ProcessError error) {
-    if (error == QProcess::FailedToStart && !m_sessionFinalized) {
+    if (error != QProcess::FailedToStart || m_sessionFinalized) {
+        return;
+    }
+    if (m_runPhase == RunPhase::PrimaryYtDlp) {
         releaseStagingLock();
         if (!m_stagingDir.isEmpty() && !hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
             removeStagingDirectorySafe(m_stagingDir, m_outputDir, true);
         }
         m_sessionFinalized = true;
+        return;
     }
+    QTimer::singleShot(0, this, [this]() {
+        if (m_sessionFinalized) return;
+        cleanupFallbackArtifactsInStaging(true);
+        removeZeroBytePartFilesInStaging();
+        finalizeSession(1, QProcess::CrashExit);
+    });
 }
 
 void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatus) {
@@ -1727,21 +3491,39 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
     }
     m_sessionFinalized = true;
     m_cleanupInProgress = true;
+    m_waitingForAsyncValidation = false;
     if (m_cancelWatchdog) {
         m_cancelWatchdog->stop();
     }
+    if (m_probeTimeoutTimer) {
+        m_probeTimeoutTimer->stop();
+    }
+    cancelFallbackHeadRequest();
     releaseSuspendedHandles(true);
 
-    // Drain any remaining stdout/stderr and promote any finished results recorded in .uml.done
+    // Drain any remaining stdout/stderr; on cancel, terminate child job handles first and
+    // promote any already-finished files (unverified, with warning, never overwriting) before cleanup.
     collectPendingOutput();
-    processReportedFinishedFiles(true);
-
     const bool wasCancelled = m_isCancelled;
+    if (wasCancelled) {
+        if (m_jobObject) {
+            TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
+            CloseHandle(static_cast<HANDLE>(m_jobObject));
+            m_jobObject = nullptr;
+        }
+        promoteFinishedFilesOnCancel();
+    } else if (!m_hasCropSection) {
+        processReportedFinishedFiles(true);
+    }
+
     m_isPaused = false;
     emit pauseStateChanged(false);
 
     // 1. Mandatory Rule #1: NEVER delete staging if any finished result failed to move.
     if (m_anyMoveFailed) {
+        if (wasCancelled) {
+            cleanupFallbackArtifactsInStaging(true);
+        }
         if (!m_doneManifestPath.isEmpty()) {
             writeUtf8LinesWin32(m_doneManifestPath, m_failedMovePaths);
         }
@@ -1758,13 +3540,9 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
         return;
     }
 
-    // 2. User cancel: already-finished playlist items were moved above; delete ONLY this staging folder.
+    // 2. User cancel: already-finished files were moved above; delete ONLY this staging folder.
     if (wasCancelled) {
-        if (m_jobObject) {
-            TerminateJobObject(static_cast<HANDLE>(m_jobObject), 1);
-            CloseHandle(static_cast<HANDLE>(m_jobObject));
-            m_jobObject = nullptr;
-        }
+        cleanupFallbackArtifactsInStaging(true);
         if (m_forceKeepStaging) {
             releaseStagingLock();
             m_lastCancelCleanupOk = false;
@@ -1788,8 +3566,33 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
 
     // 3. Process exited normally with exitCode == 0.
     if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+        // Validation failure (e.g. farCrop empty streams, wrong duration, corrupt thumbnail) is NEVER success.
+        if (m_hadValidationFailure) {
+            cleanupFallbackArtifactsInStaging(true);
+            cleanupStagingOnError();
+            if (!m_doneManifestPath.isEmpty()) {
+                deleteFileWithRetryWin32(m_doneManifestPath, 1);
+            }
+            if (m_promotedCount == 0 && !m_archiveFilePath.isEmpty()) {
+                deleteFileWithRetryWin32(m_archiveFilePath, 2);
+            }
+            const QString errMsg = m_validationFailureMessage.isEmpty()
+                ? QStringLiteral("❌  Ошибка проверки готового файла")
+                : m_validationFailureMessage;
+            if (!m_stagingDir.isEmpty() && hasResumableStagingPayload(m_stagingDir, m_archiveFilePath)) {
+                releaseStagingLock();
+                emitErrorAndFinish(errMsg, 1);
+                return;
+            }
+            beginStagingRemoval([this, errMsg](bool) {
+                emitErrorAndFinish(errMsg, 1);
+            });
+            return;
+        }
+
         // Mandatory Rule #2: exit code 0 with zero finished results is NOT success.
         if (!m_outputDir.isEmpty() && m_promotedCount == 0) {
+            cleanupFallbackArtifactsInStaging(true);
             cleanupStagingOnError();
             if (!m_doneManifestPath.isEmpty()) {
                 deleteFileWithRetryWin32(m_doneManifestPath, 1);
@@ -1818,7 +3621,8 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
         return;
     }
 
-    // 4. Non-cancel error exit: clean non-resumable temps/covers inside staging, keep staging if resumable.
+    // 4. Non-cancel error exit: clean fallback _umlsrc_* & non-resumable temps/covers inside staging, keep staging if resumable.
+    cleanupFallbackArtifactsInStaging(true);
     cleanupStagingOnError();
     if (!m_doneManifestPath.isEmpty()) {
         deleteFileWithRetryWin32(m_doneManifestPath, 1);
@@ -1844,12 +3648,23 @@ void ProcessRunner::finalizeSession(int exitCode, QProcess::ExitStatus exitStatu
 bool ProcessRunner::suspendProcessTree() {
     initNtApis();
     if (!g_NtSuspendProcess) return false;
-    const qint64 rootPid64 = processId();
-    if (rootPid64 <= 0) return false;
-    const DWORD rootPid = static_cast<DWORD>(rootPid64);
+    const qint64 mainPid64 = (m_process && m_process->state() != QProcess::NotRunning) ? m_process->processId() : 0;
+    const qint64 probePid64 = (m_probeProcess && m_probeProcess->state() != QProcess::NotRunning) ? m_probeProcess->processId() : 0;
+    if (mainPid64 <= 0 && probePid64 <= 0) return false;
 
     for (int pass = 0; pass < 2; ++pass) {
-        QVector<DWORD> pids = collectDescendantPids(rootPid);
+        QVector<DWORD> pids;
+        if (mainPid64 > 0) {
+            pids.append(collectDescendantPids(static_cast<DWORD>(mainPid64)));
+        }
+        if (probePid64 > 0) {
+            const QVector<DWORD> probePids = collectDescendantPids(static_cast<DWORD>(probePid64));
+            for (DWORD pp : probePids) {
+                if (!pids.contains(pp)) {
+                    pids.append(pp);
+                }
+            }
+        }
         if (m_jobObject) {
             const QVector<DWORD> jobPids = collectJobPids(static_cast<HANDLE>(m_jobObject));
             for (DWORD jp : jobPids) {
