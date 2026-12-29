@@ -70,6 +70,23 @@ QString normalizeQualityToken(const QString &quality) {
     return QStringLiteral("max");
 }
 
+QString buildCappedVideoFormatSelector(int cap) {
+    // Apply the resolution cap to the SHORTER side:
+    // - landscape/square (aspect_ratio >= 1): height <= cap (landscape never exceeds cap)
+    // - vertical (aspect_ratio < 1, e.g. 1080x1920 Shorts/TikTok): width <= cap
+    // - single known dimension: enforce cap on the known dimension
+    // - unknown dimensions (e.g. direct MP4): allow only when neither known dimension exceeds cap
+    return QStringLiteral(
+        "bestvideo[aspect_ratio>=1][height<=%1]+bestaudio/"
+        "bestvideo[aspect_ratio<1][width<=%1]+bestaudio/"
+        "bestvideo[height<=%1][width<=?%1]+bestaudio/"
+        "bestvideo[width<=%1][height<=?%1]+bestaudio/"
+        "best[aspect_ratio>=1][height<=%1]/"
+        "best[aspect_ratio<1][width<=%1]/"
+        "best[height<=?%1][width<=?%1]")
+        .arg(cap);
+}
+
 int effectiveOutputDirLength(const QString &outputDir) {
     if (outputDir.trimmed().isEmpty()) {
         return 0;
@@ -195,17 +212,37 @@ bool CommandBuilder::parseTimestampToSeconds(const QString &input, double &outSe
         return true;
     }
 
-    static const QRegularExpression rxMMSS(QStringLiteral(R"(^(\d{1,2}):(\d{1,2}(?:\.\d{1,3})?)$)"));
+    static const QRegularExpression rxMMSS(QStringLiteral(R"(^(\d{1,5}):(\d{1,2}(?:\.\d{1,3})?)$)"));
     QRegularExpressionMatch m = rxMMSS.match(s);
     if (m.hasMatch()) {
-        const int mm = m.captured(1).toInt();
+        bool mmOk = false;
+        const int mm = m.captured(1).toInt(&mmOk);
         const double ss = m.captured(2).toDouble();
-        if (mm < 0 || mm >= 60 || !std::isfinite(ss) || ss < 0.0 || ss >= 60.0) {
+        if (!mmOk || mm < 0 || mm > 10080 || !std::isfinite(ss) || ss < 0.0 || ss >= 60.0) {
             return false;
         }
-        outSeconds = static_cast<double>(mm) * 60.0 + ss;
+        const double totalSec = static_cast<double>(mm) * 60.0 + ss;
+        if (totalSec > 168.0 * 3600.0) {
+            return false;
+        }
+        outSeconds = totalSec;
         if (outFormatted) {
-            *outFormatted = s;
+            if (mm < 60) {
+                *outFormatted = s;
+            } else {
+                const int hh = mm / 60;
+                const int remMm = mm % 60;
+                QString secToken = m.captured(2);
+                const int dotIdx = secToken.indexOf(QLatin1Char('.'));
+                const int wholeDigits = (dotIdx >= 0) ? dotIdx : secToken.length();
+                if (wholeDigits == 1) {
+                    secToken.prepend(QLatin1Char('0'));
+                }
+                *outFormatted = QStringLiteral("%1:%2:%3")
+                    .arg(hh, 2, 10, QLatin1Char('0'))
+                    .arg(remMm, 2, 10, QLatin1Char('0'))
+                    .arg(secToken);
+            }
         }
         return true;
     }
@@ -473,13 +510,13 @@ QStringList CommandBuilder::buildCommand(
                 normalizedQuality.compare(QString::fromUtf8("Макс"), Qt::CaseInsensitive) == 0) {
                 args << "-f" << "bestvideo+bestaudio/best";
             } else if (normalizedQuality == "1080p") {
-                args << "-f" << "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best[height<=?1080]";
+                args << "-f" << buildCappedVideoFormatSelector(1080);
             } else if (normalizedQuality == "720p") {
-                args << "-f" << "bestvideo[height<=720]+bestaudio/best[height<=720]/best[height<=?720]";
+                args << "-f" << buildCappedVideoFormatSelector(720);
             } else if (normalizedQuality == "480p") {
-                args << "-f" << "bestvideo[height<=480]+bestaudio/best[height<=480]/best[height<=?480]";
+                args << "-f" << buildCappedVideoFormatSelector(480);
             } else if (normalizedQuality == "360p") {
-                args << "-f" << "bestvideo[height<=360]+bestaudio/best[height<=360]/best[height<=?360]";
+                args << "-f" << buildCappedVideoFormatSelector(360);
             } else {
                 args << "-f" << "bestvideo+bestaudio/best";
             }

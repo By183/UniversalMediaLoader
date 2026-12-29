@@ -348,10 +348,10 @@ void testQualitySelectionArgs(const QString &outDir) {
         {"max",   "bestvideo+bestaudio/best"},
         {"MAX",   "bestvideo+bestaudio/best"},
         {"Макс",  "bestvideo+bestaudio/best"},
-        {"1080p", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best[height<=?1080]"},
-        {"720p",  "bestvideo[height<=720]+bestaudio/best[height<=720]/best[height<=?720]"},
-        {"480p",  "bestvideo[height<=480]+bestaudio/best[height<=480]/best[height<=?480]"},
-        {"360p",  "bestvideo[height<=360]+bestaudio/best[height<=360]/best[height<=?360]"},
+        {"1080p", "bestvideo[aspect_ratio>=1][height<=1080]+bestaudio/bestvideo[aspect_ratio<1][width<=1080]+bestaudio/bestvideo[height<=1080][width<=?1080]+bestaudio/bestvideo[width<=1080][height<=?1080]+bestaudio/best[aspect_ratio>=1][height<=1080]/best[aspect_ratio<1][width<=1080]/best[height<=?1080][width<=?1080]"},
+        {"720p",  "bestvideo[aspect_ratio>=1][height<=720]+bestaudio/bestvideo[aspect_ratio<1][width<=720]+bestaudio/bestvideo[height<=720][width<=?720]+bestaudio/bestvideo[width<=720][height<=?720]+bestaudio/best[aspect_ratio>=1][height<=720]/best[aspect_ratio<1][width<=720]/best[height<=?720][width<=?720]"},
+        {"480p",  "bestvideo[aspect_ratio>=1][height<=480]+bestaudio/bestvideo[aspect_ratio<1][width<=480]+bestaudio/bestvideo[height<=480][width<=?480]+bestaudio/bestvideo[width<=480][height<=?480]+bestaudio/best[aspect_ratio>=1][height<=480]/best[aspect_ratio<1][width<=480]/best[height<=?480][width<=?480]"},
+        {"360p",  "bestvideo[aspect_ratio>=1][height<=360]+bestaudio/bestvideo[aspect_ratio<1][width<=360]+bestaudio/bestvideo[height<=360][width<=?360]+bestaudio/bestvideo[width<=360][height<=?360]+bestaudio/best[aspect_ratio>=1][height<=360]/best[aspect_ratio<1][width<=360]/best[height<=?360][width<=?360]"},
         {"",      "bestvideo+bestaudio/best"},
     };
 
@@ -786,8 +786,18 @@ void testTimestampValidationAndDiskSpaceGuard() {
     TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("01:02:03.5"), sec, &formatted) &&
                 sec == 3723.5 && formatted == QStringLiteral("01:02:03.5"),
                 "HH:MM:SS.ms '01:02:03.5' must parse to 3723.5s / 01:02:03.5");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("60:00"), sec, &formatted) &&
+                sec == 3600.0 && formatted == QStringLiteral("01:00:00"),
+                "MM:SS '60:00' must parse to 3600s / 01:00:00");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("90:00"), sec, &formatted) &&
+                sec == 5400.0 && formatted == QStringLiteral("01:30:00"),
+                "MM:SS '90:00' must parse to 5400s / 01:30:00");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("125:5.25"), sec, &formatted) &&
+                sec == 7505.25 && formatted == QStringLiteral("02:05:05.25"),
+                "MM:SS '125:5.25' must parse to 7505.25s / 02:05:05.25");
 
     for (const QString &bad : {QStringLiteral("5m"), QStringLiteral("abc"), QStringLiteral("00:99"),
+                               QStringLiteral("90:60"), QStringLiteral("10081:00"),
                                QStringLiteral("1:60:00"), QStringLiteral("-5"), QStringLiteral("1:2:3:4")}) {
         TEST_ASSERT(!CommandBuilder::parseTimestampToSeconds(bad, sec),
                     "invalid timestamp must be rejected: " + bad.toStdString());
@@ -798,6 +808,10 @@ void testTimestampValidationAndDiskSpaceGuard() {
     QString err;
     TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("00:01"), QStringLiteral("00:04"), &err) &&
                 err.isEmpty(), "valid range 00:01..00:04 must pass");
+    TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("90:00"), QStringLiteral("95:30"), &err) &&
+                err.isEmpty(), "valid MM:SS >= 60 range 90:00..95:30 must pass");
+    TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("90:00"), QStringLiteral("01:20:00"), &err) &&
+                !err.isEmpty(), "reversed mixed range 90:00..01:20:00 must fail");
     TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("00:04"), QStringLiteral("00:01"), &err) &&
                 !err.isEmpty(), "reversed range 00:04..00:01 must fail");
     TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("00:05"), QStringLiteral("00:05"), &err) &&

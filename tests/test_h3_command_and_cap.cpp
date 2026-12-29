@@ -279,7 +279,14 @@ void testS1CappedFormatAndM4aSortAndNoDeadMerger() {
         const QStringList args = CommandBuilder::buildCommand(url, q, DownloadMode::Video, outDir.path());
         const int fIdx = args.indexOf(QStringLiteral("-f"));
         TEST_ASSERT(fIdx >= 0 && fIdx + 1 < args.size(), "S1: -f missing");
-        const QString expectedF = QStringLiteral("bestvideo[height<=%1]+bestaudio/best[height<=%1]/best[height<=?%1]").arg(cap);
+        const QString expectedF = QStringLiteral(
+            "bestvideo[aspect_ratio>=1][height<=%1]+bestaudio/"
+            "bestvideo[aspect_ratio<1][width<=%1]+bestaudio/"
+            "bestvideo[height<=%1][width<=?%1]+bestaudio/"
+            "bestvideo[width<=%1][height<=?%1]+bestaudio/"
+            "best[aspect_ratio>=1][height<=%1]/"
+            "best[aspect_ratio<1][width<=%1]/"
+            "best[height<=?%1][width<=?%1]").arg(cap);
         TEST_ASSERT(args[fIdx + 1] == expectedF,
                     "S1: -f mismatch for " + q.toStdString() + ": got " + args[fIdx + 1].toStdString());
         TEST_ASSERT(!args[fIdx + 1].endsWith(QStringLiteral("/best")),
@@ -478,6 +485,87 @@ void testS6SaveConfigPreservesUnknownKeysAndLogsFailure() {
                 "S6: failed saveConfig() must log warning to LogArea, got: " + logText.toStdString());
 }
 
+void testS7MmssOver60MinAcceptedInBuilderAndUi(const QString &selfFakeYtDlpDir) {
+    QTemporaryDir sandbox;
+    TEST_ASSERT(sandbox.isValid(), "S7 sandbox");
+    const QString downloadsDir = QDir(sandbox.path()).filePath(QStringLiteral("downloads"));
+    const QString toolsDir = QDir(sandbox.path()).filePath(QStringLiteral("tools"));
+    TEST_ASSERT(QDir().mkpath(downloadsDir) && QDir().mkpath(toolsDir), "S7 dirs");
+
+    double sec = -1.0;
+    QString formatted;
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("90:00"), sec, &formatted) &&
+                sec == 5400.0 && formatted == QStringLiteral("01:30:00"),
+                "S7: '90:00' must parse to 5400s / 01:30:00");
+    TEST_ASSERT(CommandBuilder::formatTimestamp(QStringLiteral("90:00")) == QStringLiteral("01:30:00"),
+                "S7: formatTimestamp('90:00') must be 01:30:00");
+
+    const QStringList cmd = CommandBuilder::buildCommand(
+        QStringLiteral("https://example.test/long"), QStringLiteral("720p"), DownloadMode::Video,
+        downloadsDir, QString(), QStringLiteral("90:00"), QStringLiteral("95:00"));
+    const int secIdx = cmd.indexOf(QStringLiteral("--download-sections"));
+    TEST_ASSERT(secIdx >= 0 && secIdx + 1 < cmd.size() &&
+                cmd[secIdx + 1] == QStringLiteral("*01:30:00-01:35:00"),
+                "S7: expected --download-sections *01:30:00-01:35:00");
+
+    const QString k1 = CommandBuilder::computeJobKey(
+        QStringLiteral("https://example.test/long"), QStringLiteral("720p"), DownloadMode::Video,
+        QString(), QStringLiteral("90"), QString());
+    const QString k2 = CommandBuilder::computeJobKey(
+        QStringLiteral("https://example.test/long"), QStringLiteral("720p"), DownloadMode::Video,
+        QString(), QStringLiteral("90:00"), QString());
+    const QString k3 = CommandBuilder::computeJobKey(
+        QStringLiteral("https://example.test/long"), QStringLiteral("720p"), DownloadMode::Video,
+        QString(), QStringLiteral("01:30:00"), QString());
+    TEST_ASSERT(k1 == k2 && k2 == k3, "S7: canonical job key must match across '90', '90:00', and '01:30:00'");
+
+    const QString cfgPath = QDir(sandbox.path()).filePath(QStringLiteral("s7_config.json"));
+    TEST_ASSERT(writeTestFile(cfgPath, QStringLiteral("{\"output_dir\":\"%1\",\"is_dark\":true,\"quality\":\"1080p\"}")
+                                           .arg(QDir::fromNativeSeparators(downloadsDir)).toUtf8()),
+                "S7 write config");
+    ScopedEnvVar cfgEnv("UML_CONFIG_PATH", cfgPath.toUtf8());
+    ScopedEnvVar toolsEnv("UML_TOOLS_DIR", toolsDir.toUtf8());
+    const QString qtBinDir = QLibraryInfo::path(QLibraryInfo::BinariesPath);
+    const QString newPath = QDir::toNativeSeparators(selfFakeYtDlpDir) + QLatin1Char(';') +
+                            QDir::toNativeSeparators(qtBinDir) + QLatin1Char(';') +
+                            QString::fromLocal8Bit(qgetenv("PATH"));
+    ScopedEnvVar pathEnv("PATH", newPath.toLocal8Bit());
+
+    MainWindow w;
+    auto *panel = w.findChild<MainPanel *>();
+    auto *runner = w.findChild<ProcessRunner *>();
+    auto *urlInput = w.findChild<QLineEdit *>(QStringLiteral("UrlInput"));
+    auto *cropCheck = w.findChild<QCheckBox *>(QStringLiteral("timeCropCheckbox"));
+    auto *startEdit = w.findChild<QLineEdit *>(QStringLiteral("timeStartInput"));
+    auto *endEdit = w.findChild<QLineEdit *>(QStringLiteral("timeEndInput"));
+    auto *statusLabel = w.findChild<QLabel *>(QStringLiteral("StatusLabel"));
+    TEST_ASSERT(panel && runner && urlInput && cropCheck && startEdit && endEdit && statusLabel,
+                "S7: missing MainWindow child widgets");
+    RunnerCleanupGuard guard{runner};
+
+    // Invalid seconds >= 60 ("90:60") must still be blocked in UI
+    urlInput->setText(QStringLiteral("https://example.test/hang"));
+    cropCheck->setChecked(true);
+    startEdit->setText(QStringLiteral("90:60"));
+    endEdit->setText(QString());
+    panel->downloadButton()->click();
+    QCoreApplication::processEvents();
+    TEST_ASSERT(!runner->isRunning(), "S7: invalid '90:60' must block download start");
+    TEST_ASSERT(statusLabel->text().startsWith(QStringLiteral("⚠")),
+                "S7: expected warning status for '90:60'");
+
+    // Valid MM:SS with minutes >= 60 ("90:00".."95:00") must be accepted and start download
+    statusLabel->setText(QStringLiteral("reset"));
+    startEdit->setText(QStringLiteral("90:00"));
+    endEdit->setText(QStringLiteral("95:00"));
+    panel->downloadButton()->click();
+    TEST_ASSERT(waitUntil([&] { return runner->isRunning(); }, 5000),
+                "S7: valid '90:00'..'95:00' must start download instead of being rejected");
+    runner->cancel();
+    TEST_ASSERT(waitUntil([&] { return !runner->isRunning() && !runner->isPaused(); }, 8000),
+                "S7: cancel after start did not finish");
+}
+
 // ---- Real yt-dlp + ffmpeg Scenarios (R1..R4) --------------------------------
 
 int runRealYtDlpSuite(const QString &ytdlpPath, const QString &ffmpegDir) {
@@ -654,6 +742,212 @@ int runRealYtDlpSuite(const QString &ytdlpPath, const QString &ffmpegDir) {
                         "R4: 720p+m4a info.json must be rejected under 360p cap; output=" + combined.toStdString());
             TEST_ASSERT(combined.contains(QStringLiteral("Requested format is not available"), Qt::CaseInsensitive),
                         "R4: expected 'Requested format is not available', got: " + combined.toStdString());
+        }},
+        {"R5_info_json_vertical_1080x1920_accepted_under_1080p_rejected_under_720p", [&]() {
+            QTemporaryDir outDir;
+            TEST_ASSERT(outDir.isValid(), "R5 outDir");
+            const QString infoPath = QDir(outDir.path()).filePath(QStringLiteral("vert1080.info.json"));
+            const QByteArray infoJson =
+                "{\n"
+                "  \"id\": \"vert1080\",\n"
+                "  \"title\": \"Vertical 1080x1920\",\n"
+                "  \"extractor\": \"youtube\",\n"
+                "  \"extractor_key\": \"Youtube\",\n"
+                "  \"webpage_url\": \"https://www.youtube.com/shorts/vert1080\",\n"
+                "  \"formats\": [\n"
+                "    {\"format_id\": \"140\", \"ext\": \"m4a\", \"vcodec\": \"none\", \"acodec\": \"mp4a.40.2\", \"abr\": 128, \"url\": \"http://127.0.0.1/a140.m4a\"},\n"
+                "    {\"format_id\": \"137\", \"ext\": \"mp4\", \"vcodec\": \"avc1.640028\", \"acodec\": \"none\", \"width\": 1080, \"height\": 1920, \"fps\": 30, \"url\": \"http://127.0.0.1/v137.mp4\"}\n"
+                "  ]\n"
+                "}\n";
+            TEST_ASSERT(writeTestFile(infoPath, infoJson), "R5 write info.json");
+
+            auto runSim = [&](const QString &quality, int &outRc) -> QString {
+                const QStringList built = CommandBuilder::buildCommand(
+                    QStringLiteral("https://www.youtube.com/shorts/vert1080"),
+                    quality, DownloadMode::Video, outDir.path());
+                const int fIdx = built.indexOf(QStringLiteral("-f"));
+                const int sIdx = built.indexOf(QStringLiteral("-S"));
+                TEST_ASSERT(fIdx >= 0 && fIdx + 1 < built.size() && sIdx >= 0 && sIdx + 1 < built.size(),
+                            "R5: -f/-S missing");
+                QProcess p;
+                p.setProcessChannelMode(QProcess::MergedChannels);
+                p.start(ytdlpPath, {
+                    QStringLiteral("--ignore-config"),
+                    QStringLiteral("--simulate"),
+                    QStringLiteral("--load-info-json"), QDir::toNativeSeparators(infoPath),
+                    QStringLiteral("-f"), built[fIdx + 1],
+                    QStringLiteral("-S"), built[sIdx + 1],
+                    QStringLiteral("-O"), QStringLiteral("%(format_id)s %(width)sx%(height)s")
+                });
+                TEST_ASSERT(p.waitForFinished(30000), "R5: yt-dlp simulate timed out");
+                outRc = p.exitCode();
+                return QString::fromUtf8(p.readAll()).trimmed();
+            };
+
+            int rc1080 = -1;
+            const QString out1080 = runSim(QStringLiteral("1080p"), rc1080);
+            TEST_ASSERT(rc1080 == 0 && out1080 == QStringLiteral("137+140 1080x1920"),
+                        "R5A: vertical 1080x1920 must be ACCEPTED under 1080p cap; rc=" +
+                        std::to_string(rc1080) + " out=" + out1080.toStdString());
+
+            int rc720 = -1;
+            const QString out720 = runSim(QStringLiteral("720p"), rc720);
+            TEST_ASSERT(rc720 != 0 && out720.contains(QStringLiteral("Requested format is not available"), Qt::CaseInsensitive),
+                        "R5B: vertical 1080x1920 must be REJECTED under 720p cap; rc=" +
+                        std::to_string(rc720) + " out=" + out720.toStdString());
+        }},
+        {"R6_info_json_vertical_ladder_picks_shorter_side_cap", [&]() {
+            QTemporaryDir outDir;
+            TEST_ASSERT(outDir.isValid(), "R6 outDir");
+
+            auto runSim = [&](const QString &infoPath, const QString &quality, int &outRc) -> QString {
+                const QStringList built = CommandBuilder::buildCommand(
+                    QStringLiteral("https://www.youtube.com/shorts/vmulti"),
+                    quality, DownloadMode::Video, outDir.path());
+                const int fIdx = built.indexOf(QStringLiteral("-f"));
+                const int sIdx = built.indexOf(QStringLiteral("-S"));
+                TEST_ASSERT(fIdx >= 0 && fIdx + 1 < built.size() && sIdx >= 0 && sIdx + 1 < built.size(),
+                            "R6: -f/-S missing");
+                QProcess p;
+                p.setProcessChannelMode(QProcess::MergedChannels);
+                p.start(ytdlpPath, {
+                    QStringLiteral("--ignore-config"),
+                    QStringLiteral("--simulate"),
+                    QStringLiteral("--load-info-json"), QDir::toNativeSeparators(infoPath),
+                    QStringLiteral("-f"), built[fIdx + 1],
+                    QStringLiteral("-S"), built[sIdx + 1],
+                    QStringLiteral("-O"), QStringLiteral("%(format_id)s %(width)sx%(height)s")
+                });
+                TEST_ASSERT(p.waitForFinished(30000), "R6: yt-dlp simulate timed out");
+                outRc = p.exitCode();
+                return QString::fromUtf8(p.readAll()).trimmed();
+            };
+
+            // 6A: Separate bestvideo+bestaudio vertical ladder (360..2160 shorter side)
+            const QString sepPath = QDir(outDir.path()).filePath(QStringLiteral("vert_ladder.info.json"));
+            TEST_ASSERT(writeTestFile(sepPath,
+                "{\n"
+                "  \"id\": \"vmulti\", \"title\": \"Vertical Ladder\", \"extractor\": \"youtube\", \"extractor_key\": \"Youtube\",\n"
+                "  \"webpage_url\": \"https://www.youtube.com/shorts/vmulti\",\n"
+                "  \"formats\": [\n"
+                "    {\"format_id\": \"140\", \"ext\": \"m4a\", \"vcodec\": \"none\", \"acodec\": \"mp4a.40.2\", \"abr\": 128, \"url\": \"http://127.0.0.1/a140.m4a\"},\n"
+                "    {\"format_id\": \"v360\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 360, \"height\": 640, \"fps\": 30, \"url\": \"http://127.0.0.1/v360.mp4\"},\n"
+                "    {\"format_id\": \"v540\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 540, \"height\": 960, \"fps\": 30, \"url\": \"http://127.0.0.1/v540.mp4\"},\n"
+                "    {\"format_id\": \"v720\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 720, \"height\": 1280, \"fps\": 30, \"url\": \"http://127.0.0.1/v720.mp4\"},\n"
+                "    {\"format_id\": \"v1080\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 1080, \"height\": 1920, \"fps\": 30, \"url\": \"http://127.0.0.1/v1080.mp4\"},\n"
+                "    {\"format_id\": \"v2160\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 2160, \"height\": 3840, \"fps\": 30, \"url\": \"http://127.0.0.1/v2160.mp4\"}\n"
+                "  ]\n"
+                "}\n"), "R6A write info.json");
+
+            int rc = -1;
+            QString out = runSim(sepPath, QStringLiteral("1080p"), rc);
+            TEST_ASSERT(rc == 0 && out == QStringLiteral("v1080+140 1080x1920"),
+                        "R6A(1080p): expected v1080+140 1080x1920, got rc=" + std::to_string(rc) + " out=" + out.toStdString());
+            out = runSim(sepPath, QStringLiteral("720p"), rc);
+            TEST_ASSERT(rc == 0 && out == QStringLiteral("v720+140 720x1280"),
+                        "R6A(720p): expected v720+140 720x1280, got rc=" + std::to_string(rc) + " out=" + out.toStdString());
+            out = runSim(sepPath, QStringLiteral("360p"), rc);
+            TEST_ASSERT(rc == 0 && out == QStringLiteral("v360+140 360x640"),
+                        "R6A(360p): expected v360+140 360x640, got rc=" + std::to_string(rc) + " out=" + out.toStdString());
+
+            // 6B: Pre-merged vertical formats (TikTok-style, no separate bestaudio)
+            const QString muxPath = QDir(outDir.path()).filePath(QStringLiteral("vert_muxed.info.json"));
+            TEST_ASSERT(writeTestFile(muxPath,
+                "{\n"
+                "  \"id\": \"vmux\", \"title\": \"Vertical Muxed\", \"extractor\": \"tiktok\", \"extractor_key\": \"TikTok\",\n"
+                "  \"webpage_url\": \"https://www.tiktok.com/@u/video/123\",\n"
+                "  \"formats\": [\n"
+                "    {\"format_id\": \"b576\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"mp4a\", \"width\": 576, \"height\": 1024, \"fps\": 30, \"url\": \"http://127.0.0.1/b576.mp4\"},\n"
+                "    {\"format_id\": \"b720\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"mp4a\", \"width\": 720, \"height\": 1280, \"fps\": 30, \"url\": \"http://127.0.0.1/b720.mp4\"},\n"
+                "    {\"format_id\": \"b1080\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"mp4a\", \"width\": 1080, \"height\": 1920, \"fps\": 30, \"url\": \"http://127.0.0.1/b1080.mp4\"}\n"
+                "  ]\n"
+                "}\n"), "R6B write info.json");
+
+            out = runSim(muxPath, QStringLiteral("1080p"), rc);
+            TEST_ASSERT(rc == 0 && out == QStringLiteral("b1080 1080x1920"),
+                        "R6B(1080p): expected b1080 1080x1920, got rc=" + std::to_string(rc) + " out=" + out.toStdString());
+            out = runSim(muxPath, QStringLiteral("720p"), rc);
+            TEST_ASSERT(rc == 0 && out == QStringLiteral("b720 720x1280"),
+                        "R6B(720p): expected b720 720x1280, got rc=" + std::to_string(rc) + " out=" + out.toStdString());
+        }},
+        {"R7_info_json_landscape_never_exceeds_cap", [&]() {
+            QTemporaryDir outDir;
+            TEST_ASSERT(outDir.isValid(), "R7 outDir");
+
+            auto runSim = [&](const QString &infoPath, const QString &quality, int &outRc) -> QString {
+                const QStringList built = CommandBuilder::buildCommand(
+                    QStringLiteral("https://www.youtube.com/watch?v=land1"),
+                    quality, DownloadMode::Video, outDir.path());
+                const int fIdx = built.indexOf(QStringLiteral("-f"));
+                const int sIdx = built.indexOf(QStringLiteral("-S"));
+                TEST_ASSERT(fIdx >= 0 && fIdx + 1 < built.size() && sIdx >= 0 && sIdx + 1 < built.size(),
+                            "R7: -f/-S missing");
+                QProcess p;
+                p.setProcessChannelMode(QProcess::MergedChannels);
+                p.start(ytdlpPath, {
+                    QStringLiteral("--ignore-config"),
+                    QStringLiteral("--simulate"),
+                    QStringLiteral("--load-info-json"), QDir::toNativeSeparators(infoPath),
+                    QStringLiteral("-f"), built[fIdx + 1],
+                    QStringLiteral("-S"), built[sIdx + 1],
+                    QStringLiteral("-O"), QStringLiteral("%(format_id)s %(width)sx%(height)s")
+                });
+                TEST_ASSERT(p.waitForFinished(30000), "R7: yt-dlp simulate timed out");
+                outRc = p.exitCode();
+                return QString::fromUtf8(p.readAll()).trimmed();
+            };
+
+            // 7A: Standard landscape ladder (360..1440): 720p cap must never pick 1080p, 1080p cap must never pick 1440p
+            const QString landPath = QDir(outDir.path()).filePath(QStringLiteral("land_ladder.info.json"));
+            TEST_ASSERT(writeTestFile(landPath,
+                "{\n"
+                "  \"id\": \"land1\", \"title\": \"Landscape Ladder\", \"extractor\": \"youtube\", \"extractor_key\": \"Youtube\",\n"
+                "  \"webpage_url\": \"https://www.youtube.com/watch?v=land1\",\n"
+                "  \"formats\": [\n"
+                "    {\"format_id\": \"140\", \"ext\": \"m4a\", \"vcodec\": \"none\", \"acodec\": \"mp4a.40.2\", \"abr\": 128, \"url\": \"http://127.0.0.1/a140.m4a\"},\n"
+                "    {\"format_id\": \"l360\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 640, \"height\": 360, \"fps\": 30, \"url\": \"http://127.0.0.1/l360.mp4\"},\n"
+                "    {\"format_id\": \"l720\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 1280, \"height\": 720, \"fps\": 30, \"url\": \"http://127.0.0.1/l720.mp4\"},\n"
+                "    {\"format_id\": \"l1080\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 1920, \"height\": 1080, \"fps\": 30, \"url\": \"http://127.0.0.1/l1080.mp4\"},\n"
+                "    {\"format_id\": \"l1440\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 2560, \"height\": 1440, \"fps\": 30, \"url\": \"http://127.0.0.1/l1440.mp4\"}\n"
+                "  ]\n"
+                "}\n"), "R7A write info.json");
+
+            int rc = -1;
+            QString out = runSim(landPath, QStringLiteral("720p"), rc);
+            TEST_ASSERT(rc == 0 && out == QStringLiteral("l720+140 1280x720"),
+                        "R7A(720p): landscape exceeded 720p cap: rc=" + std::to_string(rc) + " out=" + out.toStdString());
+            out = runSim(landPath, QStringLiteral("1080p"), rc);
+            TEST_ASSERT(rc == 0 && out == QStringLiteral("l1080+140 1920x1080"),
+                        "R7A(1080p): landscape exceeded 1080p cap: rc=" + std::to_string(rc) + " out=" + out.toStdString());
+
+            // 7B: Ultrawide 1920x800 (shorter side 800 > 720) and height=1080/width=null must BOTH be rejected under 720p cap
+            const QString uwPath = QDir(outDir.path()).filePath(QStringLiteral("uw800.info.json"));
+            TEST_ASSERT(writeTestFile(uwPath,
+                "{\n"
+                "  \"id\": \"uw800\", \"title\": \"Ultrawide 1920x800\", \"extractor\": \"youtube\", \"extractor_key\": \"Youtube\",\n"
+                "  \"webpage_url\": \"https://www.youtube.com/watch?v=uw800\",\n"
+                "  \"formats\": [\n"
+                "    {\"format_id\": \"140\", \"ext\": \"m4a\", \"vcodec\": \"none\", \"acodec\": \"mp4a.40.2\", \"abr\": 128, \"url\": \"http://127.0.0.1/a140.m4a\"},\n"
+                "    {\"format_id\": \"uw\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"width\": 1920, \"height\": 800, \"fps\": 30, \"url\": \"http://127.0.0.1/uw.mp4\"}\n"
+                "  ]\n"
+                "}\n"), "R7B1 write info.json");
+            out = runSim(uwPath, QStringLiteral("720p"), rc);
+            TEST_ASSERT(rc != 0 && out.contains(QStringLiteral("Requested format is not available"), Qt::CaseInsensitive),
+                        "R7B1: 1920x800 must be rejected under 720p cap; rc=" + std::to_string(rc) + " out=" + out.toStdString());
+
+            const QString noWPath = QDir(outDir.path()).filePath(QStringLiteral("no_width_1080.info.json"));
+            TEST_ASSERT(writeTestFile(noWPath,
+                "{\n"
+                "  \"id\": \"now1080\", \"title\": \"Height 1080 No Width\", \"extractor\": \"youtube\", \"extractor_key\": \"Youtube\",\n"
+                "  \"webpage_url\": \"https://www.youtube.com/watch?v=now1080\",\n"
+                "  \"formats\": [\n"
+                "    {\"format_id\": \"140\", \"ext\": \"m4a\", \"vcodec\": \"none\", \"acodec\": \"mp4a.40.2\", \"abr\": 128, \"url\": \"http://127.0.0.1/a140.m4a\"},\n"
+                "    {\"format_id\": \"nw\", \"ext\": \"mp4\", \"vcodec\": \"avc1\", \"acodec\": \"none\", \"height\": 1080, \"fps\": 30, \"url\": \"http://127.0.0.1/nw.mp4\"}\n"
+                "  ]\n"
+                "}\n"), "R7B2 write info.json");
+            out = runSim(noWPath, QStringLiteral("720p"), rc);
+            TEST_ASSERT(rc != 0 && out.contains(QStringLiteral("Requested format is not available"), Qt::CaseInsensitive),
+                        "R7B2: height=1080 with unknown width must be rejected under 720p cap; rc=" + std::to_string(rc) + " out=" + out.toStdString());
         }}
     };
 
@@ -743,6 +1037,7 @@ int main(int argc, char *argv[]) {
         {"S4_youtube_detection_ignores_output_dir_path", [&]() { testS4YoutubeDetectionIgnoresOutputDirPath(fakeExe); }},
         {"S5_progress_parser_disk_full_and_unavailable_quality_ru", []() { testS5ProgressParserDiskFullAndUnavailableQualityRu(); }},
         {"S6_save_config_preserves_unknown_keys_and_logs_failure", []() { testS6SaveConfigPreservesUnknownKeysAndLogsFailure(); }},
+        {"S7_mmss_over_60_min_accepted_in_builder_and_ui", [&]() { testS7MmssOver60MinAcceptedInBuilderAndUi(binSandbox.path()); }},
     };
 
     int passed = 0;
