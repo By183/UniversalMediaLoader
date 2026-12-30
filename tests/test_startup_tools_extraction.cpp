@@ -16,18 +16,25 @@ namespace {
 struct ScopedToolsEnv {
     QByteArray oldToolsDir;
     bool hadToolsDir = false;
+    QByteArray oldAppDir;
+    bool hadAppDir = false;
     QByteArray oldPath;
     QByteArray oldPathExt;
     bool hadPathExt = false;
 
-    ScopedToolsEnv(const QString &toolsDir, const QString &pathOverride) {
+    ScopedToolsEnv(const QString &toolsDir, const QString &pathOverride, const QString &appDirOverride = QString()) {
         hadToolsDir = qEnvironmentVariableIsSet("UML_TOOLS_DIR");
         oldToolsDir = qgetenv("UML_TOOLS_DIR");
+        hadAppDir = qEnvironmentVariableIsSet("UML_APP_DIR");
+        oldAppDir = qgetenv("UML_APP_DIR");
         oldPath = qgetenv("PATH");
         hadPathExt = qEnvironmentVariableIsSet("PATHEXT");
         oldPathExt = qgetenv("PATHEXT");
 
         qputenv("UML_TOOLS_DIR", QFile::encodeName(toolsDir));
+        if (!appDirOverride.isEmpty()) {
+            qputenv("UML_APP_DIR", QFile::encodeName(appDirOverride));
+        }
         qputenv("PATH", QFile::encodeName(pathOverride));
         qputenv("PATHEXT", QByteArray(".COM;.EXE;.BAT;.CMD"));
     }
@@ -37,6 +44,11 @@ struct ScopedToolsEnv {
             qputenv("UML_TOOLS_DIR", oldToolsDir);
         } else {
             qunsetenv("UML_TOOLS_DIR");
+        }
+        if (hadAppDir) {
+            qputenv("UML_APP_DIR", oldAppDir);
+        } else {
+            qunsetenv("UML_APP_DIR");
         }
         qputenv("PATH", oldPath);
         if (hadPathExt) {
@@ -205,21 +217,46 @@ void testNoEmbedBuildBehavior() {
                     "no-embed build must NOT warn when ffmpeg/ffprobe are on PATH");
     }
 
-    // 3b. No-embed build (allowEmbedded=false) with NO ffmpeg/ffprobe anywhere -> clear Russian warning
+    // 3b. No-embed build (allowEmbedded=false) with NO ffmpeg/ffprobe anywhere -> clear Russian warning naming <appDir>\tools
     {
         QTemporaryDir toolsDir;
+        QTemporaryDir appDir;
         QTemporaryDir emptyPathDir;
-        TEST_ASSERT(toolsDir.isValid() && emptyPathDir.isValid(), "temp dirs 3b");
+        TEST_ASSERT(toolsDir.isValid() && appDir.isValid() && emptyPathDir.isValid(), "temp dirs 3b");
 
-        ScopedToolsEnv env(toolsDir.path(), QDir::toNativeSeparators(emptyPathDir.path()));
+        ScopedToolsEnv env(toolsDir.path(), QDir::toNativeSeparators(emptyPathDir.path()), appDir.path());
 
         const StartupToolsCheckResult r = EmbeddedToolsManager::ensureToolsAvailable(false);
         TEST_ASSERT(!r.ok && !r.hadEmbeddedResources && !r.extractionFailed && !r.toolsFound,
                     "no-embed build without any ffmpeg/ffprobe must report missing tools");
         TEST_ASSERT(!r.warningTitle.isEmpty() && !r.warningMessage.isEmpty(),
                     "missing tools in no-embed build must produce a clear Russian warning");
-        TEST_ASSERT(r.warningMessage.contains(QDir::toNativeSeparators(toolsDir.path())),
-                    "missing tools warning must name the expected folder");
+        const QString expectedAppTools = QDir::toNativeSeparators(QDir(appDir.path()).filePath(QStringLiteral("tools")));
+        TEST_ASSERT(r.warningMessage.contains(expectedAppTools),
+                    "missing tools warning must name expected <appDir>\\tools folder: " + r.warningMessage.toStdString());
+    }
+
+    // 3c. No-embed build (allowEmbedded=false) with <appDir>/tools/ffmpeg.exe + ffprobe.exe -> silent OK, no AppData mkpath
+    {
+        QTemporaryDir sandbox;
+        QTemporaryDir emptyPathDir;
+        TEST_ASSERT(sandbox.isValid() && emptyPathDir.isValid(), "temp dirs 3c");
+        const QString appDir = QDir(sandbox.path()).filePath(QStringLiteral("app"));
+        const QString appToolsDir = QDir(appDir).filePath(QStringLiteral("tools"));
+        const QString uncreatedAppData = QDir(sandbox.path()).filePath(QStringLiteral("uncreated_appdata/bin"));
+        TEST_ASSERT(QDir().mkpath(appToolsDir), "mkpath 3c appToolsDir");
+        createDummyFile(QDir(appToolsDir).filePath(QStringLiteral("ffmpeg.exe")), "MZ");
+        createDummyFile(QDir(appToolsDir).filePath(QStringLiteral("ffprobe.exe")), "MZ");
+
+        ScopedToolsEnv env(uncreatedAppData, QDir::toNativeSeparators(emptyPathDir.path()), appDir);
+
+        const StartupToolsCheckResult r = EmbeddedToolsManager::ensureToolsAvailable(false);
+        TEST_ASSERT(r.ok && !r.hadEmbeddedResources && !r.extractionFailed && r.toolsFound,
+                    "no-embed build with <appDir>/tools/ffmpeg+ffprobe must succeed silently");
+        TEST_ASSERT(r.warningMessage.isEmpty(),
+                    "no-embed build must NOT warn when <appDir>/tools/ffmpeg+ffprobe are present");
+        TEST_ASSERT(!QDir(uncreatedAppData).exists(),
+                    "ensureToolsAvailable(false) must NOT create legacy AppData/bin folder");
     }
 }
 

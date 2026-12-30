@@ -326,6 +326,9 @@ void MainWindow::onStartDownload(DownloadMode mode) {
                                    .arg(timeEnd.isEmpty() ? "конец" : timeEnd));
     }
     m_mainPanel->appendLog(QString("📂  Папка: %1").arg(outputDir));
+    if (mode != DownloadMode::Thumbnail && CommandBuilder::findFfmpegDir().isEmpty()) {
+        m_mainPanel->appendLog(QStringLiteral("⚠  Не найден ffmpeg.exe (проверьте папку tools рядом с программой) — объединение потоков, MP3 и обрезка требуют FFmpeg"));
+    }
 
     m_runner->startDownload(args, outputDir, jobKey);
 
@@ -402,6 +405,11 @@ void MainWindow::onLogEmitted(const QString &rawLine) {
         m_mainPanel->appendLog(QString("  ▸ %1").arg(rawLine));
         if (rawLine.contains("ERROR", Qt::CaseInsensitive) && (rawLine.contains("410", Qt::CaseInsensitive) || rawLine.contains("Gone", Qt::CaseInsensitive))) {
             m_mainPanel->appendLog("  ▸ 🔒  Контент недоступен: Видео было удалено с сервера (HTTP Error 410: Gone)");
+        }
+        if (rawLine.contains("ffmpeg not found", Qt::CaseInsensitive) ||
+            rawLine.contains("ffmpeg is not installed", Qt::CaseInsensitive) ||
+            rawLine.contains("ffprobe and ffmpeg not found", Qt::CaseInsensitive)) {
+            m_mainPanel->appendLog(QStringLiteral("  ▸ ❌  Не найден FFmpeg — убедитесь, что папка tools (ffmpeg.exe и ffprobe.exe) распакована рядом с программой."));
         }
     }
 }

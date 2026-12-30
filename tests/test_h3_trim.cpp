@@ -1479,6 +1479,153 @@ int runOfflineSuite(const QString &fakeYtDlp, const QString &fakeFfDir) {
                 TEST_ASSERT(listStagingDirs(outDir.path()).isEmpty(),
                             "S16C: staging dir must be removed on cancel");
             }
+        }},
+        {"S17_release_v202_no_embed_tools_layout_and_f11_env_guard", [&]() {
+            const QString appDir = QCoreApplication::applicationDirPath();
+            QString umlExe = QDir(appDir).filePath(QStringLiteral("../../Release/UniversalMediaLoader.exe"));
+            if (!QFileInfo::exists(umlExe)) {
+                umlExe = QDir(appDir).filePath(QStringLiteral("../UniversalMediaLoader.exe"));
+            }
+            umlExe = QDir::cleanPath(umlExe);
+            TEST_ASSERT(QFileInfo::exists(umlExe),
+                        "S17: UniversalMediaLoader.exe not found at " + umlExe.toStdString());
+
+            // Default Release build must have UML_EMBED_FFMPEG=OFF (< 10 MB, no 175 MB RT_RCDATA)
+            const qint64 exeSize = QFileInfo(umlExe).size();
+            TEST_ASSERT(exeSize > 0 && exeSize < 10LL * 1024 * 1024,
+                        "S17: UniversalMediaLoader.exe unexpectedly large (" + std::to_string(exeSize) +
+                        " B) — expected UML_EMBED_FFMPEG=OFF by default");
+
+            // Stage an isolated release folder with tools/{ffmpeg,ffprobe,qjs}.exe and yt-dlp.exe
+            QTemporaryDir stageSandbox;
+            TEST_ASSERT(stageSandbox.isValid(), "S17 stageSandbox");
+            const QString stageDir = QDir(stageSandbox.path()).filePath(QStringLiteral("release_stage"));
+            const QString stageTools = QDir(stageDir).filePath(QStringLiteral("tools"));
+            const QString poisonDir = QDir(stageSandbox.path()).filePath(QStringLiteral("poison_override"));
+            const QString poisonTools = QDir(poisonDir).filePath(QStringLiteral("tools"));
+            TEST_ASSERT(QDir().mkpath(stageTools) && QDir().mkpath(poisonTools), "S17 mkpath stage/poison");
+
+            const QString releaseDir = QFileInfo(umlExe).absolutePath();
+            const QString stagedExe = QDir(stageDir).filePath(QStringLiteral("UniversalMediaLoader.exe"));
+            TEST_ASSERT(QFile::copy(umlExe, stagedExe), "S17 copy UniversalMediaLoader.exe");
+
+            // Copy deployed Qt/CRT DLLs and required plugin folders (platforms, imageformats, styles, tls)
+            const QFileInfoList rootDlls = QDir(releaseDir).entryInfoList({QStringLiteral("*.dll")}, QDir::Files);
+            for (const QFileInfo &fi : rootDlls) {
+                QFile::copy(fi.absoluteFilePath(), QDir(stageDir).filePath(fi.fileName()));
+            }
+            for (const QString &sub : {QStringLiteral("platforms"), QStringLiteral("imageformats"),
+                                       QStringLiteral("styles"), QStringLiteral("tls")}) {
+                const QString srcSub = QDir(releaseDir).filePath(sub);
+                if (!QDir(srcSub).exists()) continue;
+                const QString dstSub = QDir(stageDir).filePath(sub);
+                TEST_ASSERT(QDir().mkpath(dstSub), "S17 mkpath " + sub.toStdString());
+                for (const QFileInfo &fi : QDir(srcSub).entryInfoList({QStringLiteral("*.dll")}, QDir::Files)) {
+                    QFile::copy(fi.absoluteFilePath(), QDir(dstSub).filePath(fi.fileName()));
+                }
+            }
+
+            auto writeStub = [](const QString &p) {
+                QFile f(p);
+                TEST_ASSERT(f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write("MZ_STUB") == 7,
+                            "S17 write stub: " + p.toStdString());
+                f.close();
+            };
+            writeStub(QDir(stageDir).filePath(QStringLiteral("yt-dlp.exe")));
+            writeStub(QDir(stageTools).filePath(QStringLiteral("ffmpeg.exe")));
+            writeStub(QDir(stageTools).filePath(QStringLiteral("ffprobe.exe")));
+            writeStub(QDir(stageTools).filePath(QStringLiteral("qjs.exe")));
+
+            writeStub(QDir(poisonDir).filePath(QStringLiteral("yt-dlp.exe")));
+            writeStub(QDir(poisonDir).filePath(QStringLiteral("ffmpeg.exe")));
+            writeStub(QDir(poisonDir).filePath(QStringLiteral("ffprobe.exe")));
+            writeStub(QDir(poisonTools).filePath(QStringLiteral("qjs.exe")));
+
+            const QString reportJson = QDir(stageSandbox.path()).filePath(QStringLiteral("stage_report.json"));
+            QProcess proc;
+            QProcessEnvironment cleanEnv;
+            const QString sysRoot = qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows"));
+            cleanEnv.insert(QStringLiteral("SystemRoot"), sysRoot);
+            cleanEnv.insert(QStringLiteral("WINDIR"), sysRoot);
+            cleanEnv.insert(QStringLiteral("TEMP"), stageSandbox.path());
+            cleanEnv.insert(QStringLiteral("TMP"), stageSandbox.path());
+            cleanEnv.insert(QStringLiteral("APPDATA"), QDir(stageSandbox.path()).filePath(QStringLiteral("AppData/Roaming")));
+            cleanEnv.insert(QStringLiteral("LOCALAPPDATA"), QDir(stageSandbox.path()).filePath(QStringLiteral("AppData/Local")));
+            cleanEnv.insert(QStringLiteral("UML_CONFIG_PATH"), QDir(stageSandbox.path()).filePath(QStringLiteral("uml.json")));
+            // Poisoned overrides: Release UniversalMediaLoader.exe MUST ignore UML_APP_DIR & UML_TOOLS_DIR (F-11)
+            cleanEnv.insert(QStringLiteral("UML_APP_DIR"), QDir::toNativeSeparators(poisonDir));
+            cleanEnv.insert(QStringLiteral("UML_TOOLS_DIR"), QDir::toNativeSeparators(poisonDir));
+            cleanEnv.insert(QStringLiteral("PATH"), sysRoot + QStringLiteral("\\System32;") + sysRoot);
+            QDir().mkpath(cleanEnv.value(QStringLiteral("APPDATA")));
+            QDir().mkpath(cleanEnv.value(QStringLiteral("LOCALAPPDATA")));
+
+            proc.setProcessEnvironment(cleanEnv);
+            proc.setWorkingDirectory(stageDir);
+            proc.start(stagedExe, {QStringLiteral("--verify-image-plugins"), reportJson});
+            if (!proc.waitForFinished(8000)) {
+                proc.kill();
+                proc.waitForFinished(2000);
+                TEST_ASSERT(false, "S17: UniversalMediaLoader.exe --verify-image-plugins timed out");
+            }
+            const QByteArray rawJson = readAllBytes(reportJson);
+            const QJsonObject rep = QJsonDocument::fromJson(rawJson).object();
+            TEST_ASSERT(proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0,
+                        "S17: staged release check failed: " + QString::fromUtf8(rawJson).toStdString());
+            TEST_ASSERT(rep.value(QStringLiteral("appVersion")).toString() == QStringLiteral("2.0.2"),
+                        "S17: expected appVersion 2.0.2, got: " + rep.value(QStringLiteral("appVersion")).toString().toStdString());
+            TEST_ASSERT(!rep.value(QStringLiteral("hasEmbeddedResources")).toBool(true),
+                        "S17: release UniversalMediaLoader.exe must have hasEmbeddedResources == false");
+            TEST_ASSERT(rep.value(QStringLiteral("toolsAvailable")).toBool(false),
+                        "S17: release UniversalMediaLoader.exe must detect tools/{ffmpeg,ffprobe}.exe");
+            const QString gotFfDir = QDir::cleanPath(QDir::fromNativeSeparators(rep.value(QStringLiteral("resolvedFfmpegDir")).toString()));
+            const QString gotYtCmd = QDir::cleanPath(QDir::fromNativeSeparators(rep.value(QStringLiteral("resolvedYtDlpCmd")).toString()));
+            const QString gotQjs = QDir::cleanPath(QDir::fromNativeSeparators(rep.value(QStringLiteral("resolvedJsRuntime")).toString()));
+            TEST_ASSERT(gotFfDir.compare(QDir::cleanPath(stageTools), Qt::CaseInsensitive) == 0,
+                        "S17 (F-11): resolvedFfmpegDir must equal <stage>/tools (ignoring UML_TOOLS_DIR), got: " + gotFfDir.toStdString());
+            TEST_ASSERT(gotYtCmd.compare(QDir::cleanPath(QDir(stageDir).filePath(QStringLiteral("yt-dlp.exe"))), Qt::CaseInsensitive) == 0,
+                        "S17 (F-11): resolvedYtDlpCmd must equal <stage>/yt-dlp.exe (ignoring UML_APP_DIR), got: " + gotYtCmd.toStdString());
+            TEST_ASSERT(gotQjs.compare(QDir::cleanPath(QDir(stageTools).filePath(QStringLiteral("qjs.exe"))), Qt::CaseInsensitive) == 0,
+                        "S17 (F-11): resolvedJsRuntime must equal <stage>/tools/qjs.exe (ignoring UML_APP_DIR), got: " + gotQjs.toStdString());
+        }},
+        {"S18_missing_tools_dir_never_deletes_downloaded_files", [&]() {
+            QTemporaryDir outDir;
+            QTemporaryDir emptyApp;
+            QTemporaryDir emptyTools;
+            TEST_ASSERT(outDir.isValid() && emptyApp.isValid() && emptyTools.isValid(), "S18 temp dirs");
+
+            ScopedEnvVar guardApp("UML_APP_DIR", emptyApp.path().toUtf8());
+            ScopedEnvVar guardTools("UML_TOOLS_DIR", emptyTools.path().toUtf8());
+            ScopedEnvVar guardAppData("APPDATA", emptyTools.path().toUtf8());
+            ScopedEnvVar guardPath("PATH", QByteArrayLiteral("C:\\Windows\\System32;C:\\Windows"));
+
+            const QString decoyFile = QDir(outDir.path()).filePath(QStringLiteral("existing_user_video.mp4"));
+            {
+                QFile f(decoyFile);
+                TEST_ASSERT(f.open(QIODevice::WriteOnly) && f.write("DECOY_USER_DATA") == 15, "S18 write decoy");
+            }
+
+            // 18A: Cropped download finishes while tools/ (ffprobe.exe) is missing -> kept in outputDir with warning
+            const RunResult rTrim = runProcess({
+                fakeYtDlp, QStringLiteral("h3-trim-valid-3s"), outDir.path(),
+                QStringLiteral("--download-sections"), QStringLiteral("*00:00:02-00:00:05")
+            }, outDir.path());
+            const QString keptTrim = QDir(outDir.path()).filePath(QStringLiteral("trimmed.mp4"));
+            TEST_ASSERT(rTrim.success && QFileInfo::exists(keptTrim) && QFileInfo(keptTrim).size() > 0,
+                        "S18A: missing tools/ must NEVER delete a finished downloaded file");
+            TEST_ASSERT(hasAnyWarningLog(rTrim.logs), "S18A: missing ffprobe must warn user");
+            TEST_ASSERT(readAllBytes(decoyFile) == QByteArrayLiteral("DECOY_USER_DATA"), "S18A: decoy untouched");
+
+            // 18B: Postprocessing fails due to missing ffmpeg -> staging payload kept for retry, decoy untouched
+            const RunResult rFail = runProcess({
+                fakeYtDlp, QStringLiteral("error-merge-failed"), outDir.path()
+            }, outDir.path());
+            TEST_ASSERT(!rFail.success, "S18B: failed merge must report failure");
+            TEST_ASSERT(readAllBytes(decoyFile) == QByteArrayLiteral("DECOY_USER_DATA"), "S18B: decoy untouched");
+            const QStringList stages = listStagingDirs(outDir.path());
+            TEST_ASSERT(stages.size() == 1, "S18B: staging dir must be kept on postprocessing failure");
+            TEST_ASSERT(QFileInfo::exists(QDir(stages.first()).filePath(QStringLiteral("Song [360p].f134.mp4"))) &&
+                        QFileInfo::exists(QDir(stages.first()).filePath(QStringLiteral("Song [360p].f140.m4a"))),
+                        "S18B: downloaded streams in staging must not be deleted on failure");
         }}
     };
 

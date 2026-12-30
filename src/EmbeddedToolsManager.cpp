@@ -73,15 +73,40 @@ bool isStructurallyValidPe(const QString &filePath) {
     return fileSize >= minRequiredSize;
 }
 
+QString resolveApplicationDirForTools() {
+#ifdef UML_ALLOW_TEST_OVERRIDES
+    const QString overrideDir = qEnvironmentVariable("UML_APP_DIR").trimmed();
+    if (!overrideDir.isEmpty()) {
+        return QDir::cleanPath(QDir::fromNativeSeparators(overrideDir));
+    }
+#endif
+    return QCoreApplication::applicationDirPath();
+}
+
+bool dirHasFfmpegAndFfprobe(const QString &dirPath) {
+    if (dirPath.isEmpty()) {
+        return false;
+    }
+    const QFileInfo ff(QDir(dirPath).filePath(QStringLiteral("ffmpeg.exe")));
+    const QFileInfo fp(QDir(dirPath).filePath(QStringLiteral("ffprobe.exe")));
+    return ff.exists() && ff.isFile() && fp.exists() && fp.isFile();
+}
+
 } // namespace
 
 QString EmbeddedToolsManager::resolveToolsDirPath() {
+#ifdef UML_ALLOW_TEST_OVERRIDES
     const QString envOverride = qEnvironmentVariable("UML_TOOLS_DIR").trimmed();
     if (!envOverride.isEmpty()) {
         return QDir::cleanPath(QDir::fromNativeSeparators(envOverride));
     }
+#endif
     const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     return QDir::cleanPath(appData + QStringLiteral("/bin"));
+}
+
+QString EmbeddedToolsManager::peekToolsDirPath() {
+    return resolveToolsDirPath();
 }
 
 QString EmbeddedToolsManager::getToolsDir() {
@@ -180,26 +205,25 @@ bool EmbeddedToolsManager::extractResourceIfMissing(
 }
 
 bool EmbeddedToolsManager::areToolsAvailableOnSystem(const QString &toolsDir) {
-    // 1. Check target tools directory (%APPDATA%\UniversalMediaLoader\bin or UML_TOOLS_DIR)
-    if (!toolsDir.isEmpty()) {
-        const QFileInfo ff(QDir(toolsDir).filePath(QStringLiteral("ffmpeg.exe")));
-        const QFileInfo fp(QDir(toolsDir).filePath(QStringLiteral("ffprobe.exe")));
-        if (ff.exists() && ff.isFile() && fp.exists() && fp.isFile()) {
-            return true;
-        }
-    }
-
-    // 2. Check local application directory ffmpeg/ folder
-    const QString appDir = QCoreApplication::applicationDirPath();
+    // 1. Primary release layout: <appDir>/tools/ffmpeg.exe + ffprobe.exe
+    const QString appDir = resolveApplicationDirForTools();
     if (!appDir.isEmpty()) {
-        const QFileInfo ff(QDir(appDir).filePath(QStringLiteral("ffmpeg/ffmpeg.exe")));
-        const QFileInfo fp(QDir(appDir).filePath(QStringLiteral("ffmpeg/ffprobe.exe")));
-        if (ff.exists() && ff.isFile() && fp.exists() && fp.isFile()) {
+        if (dirHasFfmpegAndFfprobe(QDir(appDir).filePath(QStringLiteral("tools")))) {
+            return true;
+        }
+        // 2. Local dev/source-tree layout: <appDir>/ffmpeg/ffmpeg.exe + ffprobe.exe
+        if (dirHasFfmpegAndFfprobe(QDir(appDir).filePath(QStringLiteral("ffmpeg")))) {
             return true;
         }
     }
 
-    // 3. Check system PATH (both ffmpeg and ffprobe must be reachable)
+    // 3. Legacy v2.0.1 %APPDATA%\UniversalMediaLoader\bin (or UML_TOOLS_DIR in test builds), read-only
+    const QString effectiveToolsDir = toolsDir.isEmpty() ? resolveToolsDirPath() : toolsDir;
+    if (dirHasFfmpegAndFfprobe(effectiveToolsDir)) {
+        return true;
+    }
+
+    // 4. System PATH (both ffmpeg and ffprobe must be reachable)
     const QString sysFfmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     const QString sysFfprobe = QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
     return (!sysFfmpeg.isEmpty() && !sysFfprobe.isEmpty());
@@ -259,25 +283,27 @@ StartupToolsCheckResult EmbeddedToolsManager::ensureToolsAvailable(bool allowEmb
         return res;
     }
 
-    // No embedded RCDATA (e.g. build configured with -DUML_EMBED_FFMPEG=OFF):
-    // do not warn if ffmpeg and ffprobe are already available on the machine.
+    // No embedded RCDATA (default build with -DUML_EMBED_FFMPEG=OFF):
+    // do not warn if ffmpeg and ffprobe are available in <appDir>/tools, <appDir>/ffmpeg, legacy AppData, or PATH.
     res.toolsFound = areToolsAvailableOnSystem(res.targetDir);
     if (res.toolsFound) {
         res.ok = true;
         return res;
     }
 
+    const QString expectedAppToolsDir = QDir::toNativeSeparators(
+        QDir(resolveApplicationDirForTools()).filePath(QStringLiteral("tools")));
     res.ok = false;
     res.errorDetail = QStringLiteral(
-        "Встроенные ffmpeg.exe и ffprobe.exe отсутствуют в этой сборке и не найдены в системе (AppData, папка ffmpeg рядом с программой или PATH).");
+        "Не найдены ffmpeg.exe и ffprobe.exe в папке tools рядом с программой, в AppData или в PATH.");
     res.warningTitle = QStringLiteral("FFmpeg не найден");
     res.warningMessage = QStringLiteral(
         "Не удалось найти ffmpeg.exe и ffprobe.exe.\n\n"
         "Ожидаемая папка: %1\n"
         "Причина: %2\n\n"
-        "Установите ffmpeg (добавьте в PATH) или поместите ffmpeg.exe и ffprobe.exe в указанную папку; "
-        "при проблемах с записью проверьте права доступа к папке или настройки антивируса.")
-        .arg(nativeDir, res.errorDetail);
+        "Распакуйте папку tools из архива релиза рядом с UniversalMediaLoader.exe или установите FFmpeg (добавьте в PATH). "
+        "Без FFmpeg объединение потоков, конвертация в MP3 и обрезка по времени могут не работать.")
+        .arg(expectedAppToolsDir, res.errorDetail);
     return res;
 }
 

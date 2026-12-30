@@ -14,6 +14,7 @@
 #include <windows.h>
 #endif
 #include "MainWindow.h"
+#include "CommandBuilder.h"
 #include "EmbeddedToolsManager.h"
 #include "AppVersion.h"
 
@@ -148,6 +149,12 @@ int runVerifyImagePlugins(const QString &reportPath) {
     }
 
     QJsonObject report;
+    report[QStringLiteral("appVersion")] = QStringLiteral(UML_VERSION_STR);
+    report[QStringLiteral("hasEmbeddedResources")] = EmbeddedToolsManager::hasEmbeddedResources();
+    report[QStringLiteral("toolsAvailable")] = EmbeddedToolsManager::areToolsAvailableOnSystem();
+    report[QStringLiteral("resolvedFfmpegDir")] = CommandBuilder::findFfmpegDir();
+    report[QStringLiteral("resolvedYtDlpCmd")] = CommandBuilder::findYtDlpCmd();
+    report[QStringLiteral("resolvedJsRuntime")] = CommandBuilder::findBundledJsRuntimePath();
     report[QStringLiteral("applicationFilePath")] = QCoreApplication::applicationFilePath();
     report[QStringLiteral("applicationDirPath")] = appDirNorm;
     report[QStringLiteral("libraryPaths")] = libPathsArr;

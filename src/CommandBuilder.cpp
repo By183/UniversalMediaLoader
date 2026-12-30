@@ -27,10 +27,12 @@ bool isUrlHostInDomain(const QString &url, const QString &domain) {
 }
 
 QString resolveApplicationDir() {
+#ifdef UML_ALLOW_TEST_OVERRIDES
     const QString overrideDir = qEnvironmentVariable("UML_APP_DIR").trimmed();
     if (!overrideDir.isEmpty()) {
         return overrideDir;
     }
+#endif
     return QCoreApplication::applicationDirPath();
 }
 
@@ -327,19 +329,37 @@ QString CommandBuilder::findYtDlpCmd() {
 }
 
 QString CommandBuilder::findFfmpegDir() {
-    // 1. Check extracted private AppData location (%APPDATA%\UniversalMediaLoader\bin)
-    QString appDataDir = EmbeddedToolsManager::getToolsDir();
-    if (QFileInfo::exists(appDataDir + "/ffmpeg.exe") && QFileInfo::exists(appDataDir + "/ffprobe.exe")) {
-        return QDir::toNativeSeparators(appDataDir);
+    auto hasBothTools = [](const QString &dirPath) -> bool {
+        if (dirPath.isEmpty()) {
+            return false;
+        }
+        const QFileInfo ff(QDir(dirPath).filePath(QStringLiteral("ffmpeg.exe")));
+        const QFileInfo fp(QDir(dirPath).filePath(QStringLiteral("ffprobe.exe")));
+        return ff.exists() && ff.isFile() && fp.exists() && fp.isFile();
+    };
+
+    const QString appDir = resolveApplicationDir();
+    if (!appDir.isEmpty()) {
+        // 1. Primary release layout: <appDir>/tools/ffmpeg.exe + ffprobe.exe
+        const QString appToolsDir = QDir(appDir).filePath(QStringLiteral("tools"));
+        if (hasBothTools(appToolsDir)) {
+            return QDir::toNativeSeparators(appToolsDir);
+        }
+        // 2. Local dev/source-tree layout: <appDir>/ffmpeg/ffmpeg.exe + ffprobe.exe
+        const QString appFfmpegDir = QDir(appDir).filePath(QStringLiteral("ffmpeg"));
+        if (hasBothTools(appFfmpegDir)) {
+            return QDir::toNativeSeparators(appFfmpegDir);
+        }
     }
-    // 2. Check local application directory ffmpeg/ folder
-    QString appDir = QCoreApplication::applicationDirPath();
-    QString localFfmpeg = QDir(appDir).filePath("ffmpeg/ffmpeg.exe");
-    if (QFileInfo::exists(localFfmpeg)) {
-        return QDir::toNativeSeparators(QDir(appDir).filePath("ffmpeg"));
+
+    // 3. Legacy v2.0.1 %APPDATA%\UniversalMediaLoader\bin (or UML_TOOLS_DIR in test builds) — strictly read-only
+    const QString legacyToolsDir = EmbeddedToolsManager::peekToolsDirPath();
+    if (hasBothTools(legacyToolsDir)) {
+        return QDir::toNativeSeparators(legacyToolsDir);
     }
-    // 3. Fallback to system PATH
-    QString systemPath = QStandardPaths::findExecutable("ffmpeg");
+
+    // 4. Fallback to system PATH
+    const QString systemPath = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     if (!systemPath.isEmpty()) {
         return QDir::toNativeSeparators(QFileInfo(systemPath).absolutePath());
     }

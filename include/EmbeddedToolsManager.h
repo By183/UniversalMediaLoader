@@ -17,14 +17,15 @@ struct StartupToolsCheckResult {
 class EmbeddedToolsManager {
 public:
     static QString getToolsDir();
+    static QString peekToolsDirPath();
     static bool hasEmbeddedResources();
     static bool ensureToolsExtracted();
     static StartupToolsCheckResult ensureToolsAvailable(bool allowEmbedded = true);
     static bool extractResourceIfMissing(int resourceId, const QString &targetFilePath, QString *errorDetail = nullptr);
+    static bool areToolsAvailableOnSystem(const QString &toolsDir = QString());
 
 private:
     static QString resolveToolsDirPath();
-    static bool areToolsAvailableOnSystem(const QString &toolsDir);
 };
 
 #endif // EMBEDDEDTOOLSMANAGER_H

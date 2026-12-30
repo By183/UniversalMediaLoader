@@ -16,6 +16,7 @@ add_library(UmlCore STATIC
     ../include/EmbeddedToolsManager.h
 )
 target_link_libraries(UmlCore PUBLIC Qt6::Core Qt6::Gui Qt6::Network)
+target_compile_definitions(UmlCore PUBLIC UML_ALLOW_TEST_OVERRIDES=1)
 
 # Stand-in for yt-dlp.exe used by the offline cleanup test (never touches the network)
 add_executable(FakeYtDlp fake_ytdlp.cpp)
@@ -241,6 +242,7 @@ if(BUILD_NETWORK_TESTS)
         ${TEST_COMMON_HEADERS}
     )
     target_link_libraries(TestPlaylistCancelSpec PRIVATE Qt6::Widgets Qt6::Network)
+    target_compile_definitions(TestPlaylistCancelSpec PRIVATE UML_ALLOW_TEST_OVERRIDES=1)
 
     add_executable(TestTwitchErrorSpec
         test_twitch_error_spec.cpp
@@ -248,6 +250,7 @@ if(BUILD_NETWORK_TESTS)
         ${TEST_COMMON_HEADERS}
     )
     target_link_libraries(TestTwitchErrorSpec PRIVATE Qt6::Widgets Qt6::Network)
+    target_compile_definitions(TestTwitchErrorSpec PRIVATE UML_ALLOW_TEST_OVERRIDES=1)
 endif()
 
 if(MSVC)

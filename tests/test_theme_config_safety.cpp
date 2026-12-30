@@ -399,10 +399,10 @@ void testUnwritableErrorPathsPreserveExistingData() {
 }
 
 void testUiVersionLabelMatchesAppVersion() {
-    TEST_ASSERT(UML_VERSION_MAJOR == 2 && UML_VERSION_MINOR == 0 && UML_VERSION_PATCH == 1,
-                "AppVersion numeric macros must be 2.0.1");
-    TEST_ASSERT(QStringLiteral(UML_VERSION_STR) == QStringLiteral("2.0.1"),
-                "UML_VERSION_STR must be 2.0.1");
+    TEST_ASSERT(UML_VERSION_MAJOR == 2 && UML_VERSION_MINOR == 0 && UML_VERSION_PATCH == 2,
+                "AppVersion numeric macros must be 2.0.2");
+    TEST_ASSERT(QStringLiteral(UML_VERSION_STR) == QStringLiteral("2.0.2"),
+                "UML_VERSION_STR must be 2.0.2");
 
     QTemporaryDir tempDir;
     TEST_ASSERT(tempDir.isValid(), "temp dir");
@@ -411,8 +411,8 @@ void testUiVersionLabelMatchesAppVersion() {
     MainWindow win;
     QLabel *verLabel = win.findChild<QLabel *>(QStringLiteral("VersionLabel"));
     TEST_ASSERT(verLabel != nullptr, "Sidebar VersionLabel not found");
-    TEST_ASSERT(verLabel->text() == QStringLiteral("v2.0.1"),
-                "UI version label must display v2.0.1, got: " + verLabel->text().toStdString());
+    TEST_ASSERT(verLabel->text() == QStringLiteral("v2.0.2"),
+                "UI version label must display v2.0.2, got: " + verLabel->text().toStdString());
 }
 
 } // namespace

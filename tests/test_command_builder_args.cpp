@@ -882,6 +882,83 @@ void testH1SafetyCommandArgs(const QString &outDir) {
     TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip2"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "customName change must change jobKey");
 }
 
+void testFfmpegToolsDirPriorityAndLegacyFallback() {
+    struct ScopedToolsDirEnv {
+        QByteArray oldVal;
+        bool hadVal = false;
+        explicit ScopedToolsDirEnv(const QString &newVal) {
+            hadVal = qEnvironmentVariableIsSet("UML_TOOLS_DIR");
+            oldVal = qgetenv("UML_TOOLS_DIR");
+            qputenv("UML_TOOLS_DIR", QFile::encodeName(newVal));
+        }
+        ~ScopedToolsDirEnv() {
+            if (hadVal) qputenv("UML_TOOLS_DIR", oldVal);
+            else qunsetenv("UML_TOOLS_DIR");
+        }
+    };
+
+    QTemporaryDir sandbox;
+    TEST_ASSERT(sandbox.isValid(), "H3-4 ffmpeg priority sandbox");
+    const QString appDir = QDir(sandbox.path()).filePath(QStringLiteral("app"));
+    const QString appToolsDir = QDir(appDir).filePath(QStringLiteral("tools"));
+    const QString appFfmpegDir = QDir(appDir).filePath(QStringLiteral("ffmpeg"));
+    const QString legacyAppDataDir = QDir(sandbox.path()).filePath(QStringLiteral("legacy_appdata_bin"));
+    const QString pathDir = QDir(sandbox.path()).filePath(QStringLiteral("sys_path"));
+    const QString uncreatedAppDataDir = QDir(sandbox.path()).filePath(QStringLiteral("must_not_be_created/bin"));
+
+    TEST_ASSERT(QDir().mkpath(appToolsDir) && QDir().mkpath(appFfmpegDir) &&
+                QDir().mkpath(legacyAppDataDir) && QDir().mkpath(pathDir),
+                "mkpath priority test dirs");
+    for (const QString &d : {appToolsDir, appFfmpegDir, legacyAppDataDir, pathDir}) {
+        createStubExe(d, QStringLiteral("ffmpeg.exe"));
+        createStubExe(d, QStringLiteral("ffprobe.exe"));
+    }
+
+    ScopedAppDirEnv appEnv(appDir);
+    ScopedPathEnv pathEnv(QDir::toNativeSeparators(pathDir));
+
+    // 1. Primary release layout: <appDir>/tools MUST beat legacy %APPDATA% (v2.0.1 upgrade), <appDir>/ffmpeg, and PATH
+    {
+        ScopedToolsDirEnv toolsEnv(legacyAppDataDir);
+        const QString found = CommandBuilder::findFfmpegDir();
+        TEST_ASSERT(QDir::fromNativeSeparators(found).compare(
+                        QDir::fromNativeSeparators(appToolsDir), Qt::CaseInsensitive) == 0,
+                    "expected <appDir>/tools to win over legacy AppData/ffmpeg/PATH, got: " + found.toStdString());
+    }
+
+    // 2. Dev layout fallback: removing <appDir>/tools falls back to <appDir>/ffmpeg before legacy AppData
+    TEST_ASSERT(QDir(appToolsDir).removeRecursively(), "remove appToolsDir");
+    {
+        ScopedToolsDirEnv toolsEnv(legacyAppDataDir);
+        const QString found = CommandBuilder::findFfmpegDir();
+        TEST_ASSERT(QDir::fromNativeSeparators(found).compare(
+                        QDir::fromNativeSeparators(appFfmpegDir), Qt::CaseInsensitive) == 0,
+                    "expected <appDir>/ffmpeg fallback, got: " + found.toStdString());
+    }
+
+    // 3. v2.0.1 upgrade fallback: removing <appDir>/ffmpeg falls back to legacy %APPDATA%/bin (UML_TOOLS_DIR)
+    TEST_ASSERT(QDir(appFfmpegDir).removeRecursively(), "remove appFfmpegDir");
+    {
+        ScopedToolsDirEnv toolsEnv(legacyAppDataDir);
+        const QString found = CommandBuilder::findFfmpegDir();
+        TEST_ASSERT(QDir::fromNativeSeparators(found).compare(
+                        QDir::fromNativeSeparators(legacyAppDataDir), Qt::CaseInsensitive) == 0,
+                    "expected legacy AppData/bin fallback, got: " + found.toStdString());
+    }
+
+    // 4. Read-only lookup: findFfmpegDir() must NEVER create missing %APPDATA%/bin directory via mkpath
+    {
+        QTemporaryDir emptyPath;
+        TEST_ASSERT(emptyPath.isValid(), "emptyPath");
+        ScopedPathEnv emptyPathEnv(QDir::toNativeSeparators(emptyPath.path()));
+        ScopedToolsDirEnv toolsEnv(uncreatedAppDataDir);
+        const QString found = CommandBuilder::findFfmpegDir();
+        TEST_ASSERT(found.isEmpty(), "expected empty findFfmpegDir when tools missing everywhere, got: " + found.toStdString());
+        TEST_ASSERT(!QDir(uncreatedAppDataDir).exists(),
+                    "findFfmpegDir() must be read-only and must NOT create missing AppData/bin directory");
+    }
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -904,6 +981,7 @@ int main(int argc, char *argv[]) {
         testPostprocessorArgsScopedToMerger(tempDir.path());
         testTimestampValidationAndDiskSpaceGuard();
         testH1SafetyCommandArgs(tempDir.path());
+        testFfmpegToolsDirPriorityAndLegacyFallback();
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));

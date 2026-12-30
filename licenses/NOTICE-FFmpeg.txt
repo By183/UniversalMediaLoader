@@ -1,11 +1,31 @@
 FFmpeg and FFprobe — Third-Party License Notice
 ================================================
 
-Components: ffmpeg.exe and ffprobe.exe
+Components: tools/ffmpeg.exe and tools/ffprobe.exe
 Version:    7.1-essentials_build-www.gyan.dev
+SHA-256:
+  tools/ffmpeg.exe  : 2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3
+  tools/ffprobe.exe : 436bf02524d50135ed9965b90d1e0ad7f26c5c236132613a2edb87ef8b6873d0
 License:    GNU General Public License version 3 (GPL-3.0-or-later)
 
-FFmpeg and FFprobe included in this distribution are licensed under the GNU General Public License version 3 (GPLv3) and are unmodified binaries built and published by gyan.dev.
+FFmpeg and FFprobe included as separate standalone CLI executables under tools/
+are unmodified binaries built and published by gyan.dev and licensed under the
+GNU General Public License version 3 (GPL-3.0-or-later). Universal Media Loader
+invokes them only as separate OS processes via command-line arguments and pipes.
+
+Verbatim build configuration (from `ffmpeg.exe -buildconf`):
+  --enable-gpl --enable-version3 --enable-static --disable-w32threads --disable-autodetect
+  --enable-fontconfig --enable-iconv --enable-gnutls --enable-libxml2 --enable-gmp
+  --enable-bzlib --enable-lzma --enable-zlib --enable-libsrt --enable-libssh
+  --enable-libzmq --enable-avisynth --enable-sdl2 --enable-libwebp --enable-libx264
+  --enable-libx265 --enable-libxvid --enable-libaom --enable-libopenjpeg --enable-libvpx
+  --enable-mediafoundation --enable-libass --enable-libfreetype --enable-libfribidi
+  --enable-libharfbuzz --enable-libvidstab --enable-libvmaf --enable-libzimg --enable-amf
+  --enable-cuda-llvm --enable-cuvid --enable-dxva2 --enable-d3d11va --enable-d3d12va
+  --enable-ffnvcodec --enable-libvpl --enable-nvdec --enable-nvenc --enable-vaapi
+  --enable-libgme --enable-libopenmpt --enable-libopencore-amrwb --enable-libmp3lame
+  --enable-libtheora --enable-libvo-amrwbenc --enable-libgsm --enable-libopencore-amrnb
+  --enable-libopus --enable-libspeex --enable-libvorbis --enable-librubberband
 
 Build page:
   https://www.gyan.dev/ffmpeg/builds/
@@ -13,10 +33,16 @@ Build page:
 Release archive (7.1):
   https://github.com/GyanD/codexffmpeg/releases/tag/7.1
 
-Corresponding FFmpeg 7.1 source code:
-  https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
-  https://github.com/FFmpeg/FFmpeg/commit/b08d7969c5
-  https://github.com/FFmpeg/FFmpeg/tree/n7.1
+Corresponding Source (GPLv3 Section 6):
+  FFmpeg 7.1 source:
+    https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+    https://github.com/FFmpeg/FFmpeg/commit/b08d7969c5
+    https://github.com/FFmpeg/FFmpeg/tree/n7.1
+  Corresponding Source for FFmpeg 7.1 AND all statically linked libraries in this
+  build (including libx264, libx265, libxvid, libvidstab, librubberband, libmp3lame,
+  gnutls, gmp, opencore-amr, etc.) is provided alongside the Universal Media Loader
+  GitHub release assets per RELEASE_CHECKLIST.md:
+    https://github.com/By183/UniversalMediaLoader/releases
 
 Full license text:
   See LICENSE-FFmpeg-GPLv3.txt in this directory, or:
