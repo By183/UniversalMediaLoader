@@ -780,6 +780,17 @@ void testTimestampValidationAndDiskSpaceGuard() {
     TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("1.5"), sec, &formatted) &&
                 sec == 90.0 && formatted == QStringLiteral("00:01:30"),
                 "fractional minutes '1.5' must parse to 90s / 00:01:30");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("1,5"), sec, &formatted) &&
+                sec == 90.0 && formatted == QStringLiteral("00:01:30"),
+                "fractional minutes with comma '1,5' must parse to 90s / 00:01:30");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("0,5"), sec, &formatted) &&
+                sec == 30.0 && formatted == QStringLiteral("00:00:30"),
+                "fractional minutes with comma '0,5' must parse to 30s / 00:00:30");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("90,5"), sec, &formatted) &&
+                sec == 5430.0 && formatted == QStringLiteral("01:30:30"),
+                "fractional minutes with comma '90,5' must parse to 5430s / 01:30:30");
+    TEST_ASSERT(CommandBuilder::formatTimestamp(QStringLiteral("1,5")) == QStringLiteral("00:01:30"),
+                "formatTimestamp('1,5') must return 00:01:30");
     TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("00:10"), sec, &formatted) &&
                 sec == 10.0 && formatted == QStringLiteral("00:10"),
                 "MM:SS '00:10' must parse to 10s / 00:10");
@@ -798,7 +809,9 @@ void testTimestampValidationAndDiskSpaceGuard() {
 
     for (const QString &bad : {QStringLiteral("5m"), QStringLiteral("abc"), QStringLiteral("00:99"),
                                QStringLiteral("90:60"), QStringLiteral("10081:00"),
-                               QStringLiteral("1:60:00"), QStringLiteral("-5"), QStringLiteral("1:2:3:4")}) {
+                               QStringLiteral("1:60:00"), QStringLiteral("-5"), QStringLiteral("1:2:3:4"),
+                               QStringLiteral("1,,5"), QStringLiteral("1,2,3"), QStringLiteral("1,5.2"),
+                               QStringLiteral(",5"), QStringLiteral("1,")}) {
         TEST_ASSERT(!CommandBuilder::parseTimestampToSeconds(bad, sec),
                     "invalid timestamp must be rejected: " + bad.toStdString());
         TEST_ASSERT(CommandBuilder::formatTimestamp(bad).isEmpty(),
@@ -808,6 +821,11 @@ void testTimestampValidationAndDiskSpaceGuard() {
     QString err;
     TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("00:01"), QStringLiteral("00:04"), &err) &&
                 err.isEmpty(), "valid range 00:01..00:04 must pass");
+    TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("1,5"), QStringLiteral("3,5"), &err) &&
+                err.isEmpty(), "valid comma-decimal range 1,5..3,5 must pass");
+    TEST_ASSERT(CommandBuilder::computeJobKey(QStringLiteral("https://example.com/v"), QStringLiteral("1080p"), DownloadMode::Video, QString(), QStringLiteral("1,5"), QStringLiteral("3,5")) ==
+                CommandBuilder::computeJobKey(QStringLiteral("https://example.com/v"), QStringLiteral("1080p"), DownloadMode::Video, QString(), QStringLiteral("1.5"), QStringLiteral("3.5")),
+                "jobKey for comma-decimal '1,5'..'3,5' must match '1.5'..'3.5'");
     TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("90:00"), QStringLiteral("95:30"), &err) &&
                 err.isEmpty(), "valid MM:SS >= 60 range 90:00..95:30 must pass");
     TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("90:00"), QStringLiteral("01:20:00"), &err) &&

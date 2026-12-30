@@ -28,7 +28,7 @@ MainWindow::MainWindow(QWidget *parent)
       m_runner(new ProcessRunner(this)),
       m_updater(new EngineUpdater(this))
 {
-    setWindowTitle("Universal Media Loader by Timur");
+    setWindowTitle("Universal Media Loader");
     resize(1050, 620);
     setMinimumSize(950, 580);
     setWindowIcon(QIcon(":/icon.ico"));

@@ -179,12 +179,14 @@ bool CommandBuilder::parseTimestampToSeconds(const QString &input, double &outSe
     }
 
     if (!s.contains(QLatin1Char(':'))) {
+        QString normalized = s;
+        normalized.replace(QLatin1Char(','), QLatin1Char('.'));
         static const QRegularExpression rxMinutes(QStringLiteral(R"(^\d+(?:\.\d+)?$)"));
-        if (!rxMinutes.match(s).hasMatch()) {
+        if (!rxMinutes.match(normalized).hasMatch()) {
             return false;
         }
         bool ok = false;
-        const double mins = s.toDouble(&ok);
+        const double mins = normalized.toDouble(&ok);
         if (!ok || !std::isfinite(mins) || mins < 0.0 || mins > 10080.0) {
             return false;
         }

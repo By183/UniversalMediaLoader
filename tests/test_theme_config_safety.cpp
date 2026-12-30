@@ -409,6 +409,8 @@ void testUiVersionLabelMatchesAppVersion() {
     setConfigEnv(QDir(tempDir.path()).filePath(QStringLiteral("uml_config.json")));
 
     MainWindow win;
+    TEST_ASSERT(win.windowTitle() == QStringLiteral("Universal Media Loader"),
+                "MainWindow title must be 'Universal Media Loader', got: " + win.windowTitle().toStdString());
     QLabel *verLabel = win.findChild<QLabel *>(QStringLiteral("VersionLabel"));
     TEST_ASSERT(verLabel != nullptr, "Sidebar VersionLabel not found");
     TEST_ASSERT(verLabel->text() == QStringLiteral("v2.0.2"),
