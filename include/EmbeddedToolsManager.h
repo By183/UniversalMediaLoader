@@ -20,10 +20,10 @@ public:
     static bool hasEmbeddedResources();
     static bool ensureToolsExtracted();
     static StartupToolsCheckResult ensureToolsAvailable(bool allowEmbedded = true);
+    static bool extractResourceIfMissing(int resourceId, const QString &targetFilePath, QString *errorDetail = nullptr);
 
 private:
     static QString resolveToolsDirPath();
-    static bool extractResourceIfMissing(int resourceId, const QString &targetFilePath, QString *errorDetail);
     static bool areToolsAvailableOnSystem(const QString &toolsDir);
 };
 

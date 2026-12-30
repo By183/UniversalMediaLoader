@@ -55,6 +55,24 @@ void createDummyFile(const QString &path, const QByteArray &bytes) {
     f.close();
 }
 
+QByteArray buildMinimalValidPe() {
+    QByteArray pe(512, '\0');
+    pe[0] = 'M';
+    pe[1] = 'Z';
+    pe[0x3C] = static_cast<char>(0x80); // e_lfanew = 0x80
+    pe[0x80] = 'P';
+    pe[0x81] = 'E';
+    pe[0x82] = '\0';
+    pe[0x83] = '\0';
+    pe[0x86] = 1;                        // NumberOfSections = 1
+    pe[0x94] = static_cast<char>(0xF0);  // SizeOfOptionalHeader = 0xF0
+    // Section 0 at 0x80 + 24 + 0xF0 = 0x188: SizeOfRawData = 0x50 (80), PointerToRawData = 0x1B0 (432)
+    pe[0x198] = static_cast<char>(0x50);
+    pe[0x19C] = static_cast<char>(0xB0);
+    pe[0x19D] = static_cast<char>(0x01);
+    return pe;
+}
+
 void testWritableExtractionProducesNoWarning() {
     QTemporaryDir tempDir;
     QTemporaryDir emptyPathDir;
@@ -80,6 +98,44 @@ void testWritableExtractionProducesNoWarning() {
     // Re-running when files already exist with matching size must stay clean and silent
     const StartupToolsCheckResult r2 = EmbeddedToolsManager::ensureToolsAvailable(true);
     TEST_ASSERT(r2.ok && r2.warningMessage.isEmpty(), "second startup extraction check must be silent");
+
+    // Corrupted (128-byte MZ) or outdated (different-size valid PE) ffmpeg.exe / ffprobe.exe
+    // MUST be repaired/updated by embedded extraction (previous behavior restored for non-yt-dlp tools).
+    QByteArray corruptMz(128, 'C');
+    corruptMz[0] = 'M';
+    corruptMz[1] = 'Z';
+    const QByteArray outdatedValidPe = buildMinimalValidPe();
+    const QString ffmpegPath = QDir(targetDir).filePath(QStringLiteral("ffmpeg.exe"));
+    const QString ffprobePath = QDir(targetDir).filePath(QStringLiteral("ffprobe.exe"));
+    createDummyFile(ffmpegPath, corruptMz);
+    createDummyFile(ffprobePath, outdatedValidPe);
+
+    const StartupToolsCheckResult r3 = EmbeddedToolsManager::ensureToolsAvailable(true);
+    TEST_ASSERT(r3.ok && r3.warningMessage.isEmpty(), "repair/update of ffmpeg/ffprobe must succeed silently");
+    TEST_ASSERT(QFileInfo(ffmpegPath).size() == 16,
+                "corrupted MZ ffmpeg.exe must be repaired back to embedded resource size");
+    TEST_ASSERT(QFileInfo(ffprobePath).size() == 16,
+                "outdated PE ffprobe.exe must be updated to embedded resource size");
+
+    // Only yt-dlp.exe is user-updatable: preserve a structurally valid PE yt-dlp.exe,
+    // but do NOT preserve a truncated yt-dlp.exe.
+    const QString ytDlpPath = QDir(targetDir).filePath(QStringLiteral("yt-dlp.exe"));
+    createDummyFile(ytDlpPath, outdatedValidPe);
+    TEST_ASSERT(EmbeddedToolsManager::extractResourceIfMissing(101, ytDlpPath),
+                "extractResourceIfMissing on valid yt-dlp.exe must succeed");
+    {
+        QFile checkYt(ytDlpPath);
+        TEST_ASSERT(checkYt.open(QIODevice::ReadOnly), "open valid yt-dlp.exe");
+        TEST_ASSERT(checkYt.readAll() == outdatedValidPe,
+                    "structurally valid user-updated yt-dlp.exe must be preserved");
+    }
+
+    const QByteArray truncatedPe = outdatedValidPe.left(300);
+    createDummyFile(ytDlpPath, truncatedPe);
+    TEST_ASSERT(EmbeddedToolsManager::extractResourceIfMissing(101, ytDlpPath),
+                "extractResourceIfMissing on truncated yt-dlp.exe must succeed");
+    TEST_ASSERT(QFileInfo(ytDlpPath).size() == 16,
+                "truncated yt-dlp.exe must NOT be preserved forever");
 }
 
 void testBlockedPathTriggersActionableWarning() {

@@ -12,6 +12,7 @@
 #include <windows.h>
 #endif
 #include "EmbeddedToolsManager.h"
+#include "EngineUpdater.h"
 
 namespace {
 
@@ -309,9 +310,13 @@ QString CommandBuilder::formatTimestamp(const QString &input) {
 }
 
 QString CommandBuilder::findYtDlpCmd() {
-    QString appDir = QCoreApplication::applicationDirPath();
+    QString appDir = resolveApplicationDir();
     QString localBinary = QDir(appDir).filePath("yt-dlp.exe");
-    if (QFileInfo::exists(localBinary)) {
+    const QFileInfo localInfo(localBinary);
+    if (!localInfo.exists() || localInfo.size() <= 0) {
+        EngineUpdater::recoverFromBackupIfNeeded(appDir);
+    }
+    if (QFileInfo::exists(localBinary) && QFileInfo(localBinary).size() > 0) {
         return QDir::toNativeSeparators(localBinary);
     }
     QString systemPath = QStandardPaths::findExecutable("yt-dlp");

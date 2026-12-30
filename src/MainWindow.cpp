@@ -73,7 +73,16 @@ MainWindow::MainWindow(QWidget *parent)
         m_mainPanel->setUpdatingEngineState(false);
         m_mainPanel->setStatus(message);
         m_mainPanel->appendLog(message);
+        if (m_closeAfterCancel && (!m_runner || (!m_runner->isRunning() && !m_runner->isPaused()))) {
+            m_closeAfterCancel = false;
+            QTimer::singleShot(0, this, &QWidget::close);
+        }
     });
+
+    m_updater->setDownloadActiveChecker([this]() {
+        return m_isDownloadActive || (m_runner && (m_runner->isRunning() || m_runner->isPaused()));
+    });
+    EngineUpdater::recoverFromBackupIfNeeded(QCoreApplication::applicationDirPath());
 
     loadConfig();
     m_sidebar->setThemeChecked(m_isDark);
@@ -85,6 +94,14 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         m_closeAfterCancel = true;
         if (!m_runner->isCancelling()) {
             onCancelRequested();
+        }
+        event->ignore();
+        return;
+    }
+    if (m_updater && m_updater->isUpdating()) {
+        m_closeAfterCancel = true;
+        if (!m_updater->isCancelling()) {
+            m_updater->cancelUpdate();
         }
         event->ignore();
         return;
@@ -337,6 +354,13 @@ void MainWindow::onPauseRequested() {
 }
 
 void MainWindow::onCancelRequested() {
+    if (m_updater && m_updater->isUpdating()) {
+        if (!m_updater->isCancelling()) {
+            m_mainPanel->appendLog("✕  Отмена обновления движка пользователем...");
+            m_updater->cancelUpdate();
+        }
+        return;
+    }
     if (m_runner->isCancelling()) return;
     if (m_runner->isRunning() || m_runner->isPaused()) {
         m_mainPanel->appendLog("✕  Отмена загрузки пользователем...");

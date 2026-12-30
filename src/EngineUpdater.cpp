@@ -1,12 +1,11 @@
 #include "EngineUpdater.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QNetworkRequest>
-#include <QProcess>
 #include <QRegularExpression>
-#include <QThread>
 #include <QUrl>
 
 #ifdef Q_OS_WIN
@@ -18,6 +17,7 @@ namespace {
 constexpr qint64 kMaxChecksumsBytes = 1024 * 1024; // 1 MiB safety cap for SHA2-256SUMS
 constexpr int kNetworkTransferTimeoutMs = 30000;
 constexpr int kDefaultVerifyTimeoutMs = 20000;
+constexpr qint64 kMinPeFileBytes = 256;
 
 QUrl buildReleaseFileUrl(const QUrl &baseUrl, const QString &fileName) {
     QString baseStr = baseUrl.toString();
@@ -27,31 +27,115 @@ QUrl buildReleaseFileUrl(const QUrl &baseUrl, const QString &fileName) {
     return QUrl(baseStr + QLatin1Char('/') + fileName);
 }
 
-bool removeFileWithRetry(const QString &path, int maxAttempts = 10, int delayMs = 100) {
-    if (!QFile::exists(path)) {
-        return true;
+bool isStructurallyValidPe(const QString &filePath) {
+    const QFileInfo fi(filePath);
+    const qint64 fileSize = fi.size();
+    if (!fi.exists() || !fi.isFile() || fileSize < kMinPeFileBytes) {
+        return false;
     }
-    for (int attempt = 1; attempt <= maxAttempts; ++attempt) {
-        if (QFile::remove(path)) {
-            return true;
-        }
-        if (attempt < maxAttempts) {
-            QThread::msleep(static_cast<unsigned long>(delayMs));
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray head = f.read(4096);
+    f.close();
+    if (head.size() < 64 || head[0] != 'M' || head[1] != 'Z') {
+        return false;
+    }
+    const quint32 peOffset =
+        static_cast<quint8>(head[0x3C]) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3D])) << 8) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3E])) << 16) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3F])) << 24);
+    if (peOffset < 64 || static_cast<qint64>(peOffset) + 24 > head.size()) {
+        return false;
+    }
+    if (head[peOffset] != 'P' || head[peOffset + 1] != 'E' ||
+        head[peOffset + 2] != '\0' || head[peOffset + 3] != '\0') {
+        return false;
+    }
+    const quint16 numSections =
+        static_cast<quint8>(head[peOffset + 6]) |
+        (static_cast<quint16>(static_cast<quint8>(head[peOffset + 7])) << 8);
+    const quint16 optHeaderSize =
+        static_cast<quint8>(head[peOffset + 20]) |
+        (static_cast<quint16>(static_cast<quint8>(head[peOffset + 21])) << 8);
+    if (numSections == 0 || numSections > 96 || optHeaderSize < 96) {
+        return false;
+    }
+    const qint64 secTableOffset = static_cast<qint64>(peOffset) + 24 + optHeaderSize;
+    const qint64 secTableEnd = secTableOffset + static_cast<qint64>(numSections) * 40;
+    if (secTableEnd > head.size() || secTableEnd > fileSize) {
+        return false;
+    }
+    qint64 minRequiredSize = secTableEnd;
+    for (quint16 i = 0; i < numSections; ++i) {
+        const qint64 sh = secTableOffset + static_cast<qint64>(i) * 40;
+        const quint32 rawSize =
+            static_cast<quint8>(head[sh + 16]) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 17])) << 8) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 18])) << 16) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 19])) << 24);
+        const quint32 rawPtr =
+            static_cast<quint8>(head[sh + 20]) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 21])) << 8) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 22])) << 16) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 23])) << 24);
+        if (rawSize > 0) {
+            const qint64 secEnd = static_cast<qint64>(rawPtr) + static_cast<qint64>(rawSize);
+            if (secEnd > minRequiredSize) {
+                minRequiredSize = secEnd;
+            }
         }
     }
-    return !QFile::exists(path);
+    return fileSize >= minRequiredSize;
 }
 
-bool renameFileWithRetry(const QString &from, const QString &to, int maxAttempts = 10, int delayMs = 100) {
-    for (int attempt = 1; attempt <= maxAttempts; ++attempt) {
-        if (QFile::rename(from, to)) {
-            return true;
-        }
-        if (attempt < maxAttempts) {
-            QThread::msleep(static_cast<unsigned long>(delayMs));
-        }
+bool moveFileAtomicReplace(const QString &fromPath, const QString &toPath, unsigned long *winErrOut = nullptr) {
+#ifdef Q_OS_WIN
+    const std::wstring wFrom = QDir::toNativeSeparators(fromPath).toStdWString();
+    const std::wstring wTo = QDir::toNativeSeparators(toPath).toStdWString();
+    if (MoveFileExW(wFrom.c_str(), wTo.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
+        return true;
+    }
+    if (winErrOut) {
+        *winErrOut = GetLastError();
     }
     return false;
+#else
+    if (QFile::exists(toPath)) {
+        QFile::remove(toPath);
+    }
+    const bool ok = QFile::rename(fromPath, toPath);
+    if (!ok && winErrOut) {
+        *winErrOut = 1;
+    }
+    return ok;
+#endif
+}
+
+bool copyFileOverwrite(const QString &fromPath, const QString &toPath, unsigned long *winErrOut = nullptr) {
+#ifdef Q_OS_WIN
+    const std::wstring wFrom = QDir::toNativeSeparators(fromPath).toStdWString();
+    const std::wstring wTo = QDir::toNativeSeparators(toPath).toStdWString();
+    if (CopyFileW(wFrom.c_str(), wTo.c_str(), FALSE) != 0) {
+        return true;
+    }
+    if (winErrOut) {
+        *winErrOut = GetLastError();
+    }
+    return false;
+#else
+    if (QFile::exists(toPath)) {
+        QFile::remove(toPath);
+    }
+    const bool ok = QFile::copy(fromPath, toPath);
+    if (!ok && winErrOut) {
+        *winErrOut = 1;
+    }
+    return ok;
+#endif
 }
 
 void cleanupUnlockedStaleBackups(const QString &targetFilePath) {
@@ -67,25 +151,6 @@ void cleanupUnlockedStaleBackups(const QString &targetFilePath) {
     for (const QFileInfo &fi : extraBaks) {
         QFile::remove(fi.absoluteFilePath());
     }
-}
-
-// Pick a backup path for the existing yt-dlp.exe without failing if a previous yt-dlp.exe.bak
-// is still mapped by an earlier running download process.
-QString chooseAvailableBackupPath(const QString &targetFilePath) {
-    cleanupUnlockedStaleBackups(targetFilePath);
-
-    const QString primary = targetFilePath + QStringLiteral(".bak");
-    if (!QFile::exists(primary) || removeFileWithRetry(primary, 2, 50)) {
-        return primary;
-    }
-
-    for (int i = 1; i <= 64; ++i) {
-        const QString candidate = QStringLiteral("%1.bak.%2").arg(targetFilePath).arg(i);
-        if (!QFile::exists(candidate) || QFile::remove(candidate)) {
-            return candidate;
-        }
-    }
-    return QString();
 }
 
 QString computeFileSha256(const QString &filePath) {
@@ -171,14 +236,26 @@ EngineUpdater::EngineUpdater(QObject *parent)
       m_nam(new QNetworkAccessManager(this)),
       m_reply(nullptr),
       m_file(nullptr),
+      m_verifyProcess(nullptr),
+      m_verifyTimer(nullptr),
       m_stage(Stage::Idle),
       m_verifyTimeoutMs(kDefaultVerifyTimeoutMs),
+      m_initialTargetExisted(false),
       m_isUpdating(false),
-      m_writeError(false)
+      m_writeError(false),
+      m_verifyHandled(false),
+      m_swapStarted(false),
+      m_simulatedMaxDownloadBytes(-1),
+      m_downloadedBytesWritten(0)
 {
 }
 
 EngineUpdater::~EngineUpdater() {
+    if (m_verifyTimer) {
+        m_verifyTimer->stop();
+        delete m_verifyTimer;
+        m_verifyTimer = nullptr;
+    }
     if (m_reply) {
         m_reply->disconnect(this);
         m_reply->abort();
@@ -190,8 +267,22 @@ EngineUpdater::~EngineUpdater() {
         delete m_file;
         m_file = nullptr;
     }
-    if (m_stage == Stage::DownloadingBinary && !m_tempFilePath.isEmpty()) {
-        QFile::remove(m_tempFilePath);
+    if (m_verifyProcess) {
+        m_verifyProcess->disconnect(this);
+        if (m_verifyProcess->state() != QProcess::NotRunning) {
+            m_verifyProcess->kill();
+            m_verifyProcess->waitForFinished(500);
+        }
+        delete m_verifyProcess;
+        m_verifyProcess = nullptr;
+    }
+    if (m_stage != Stage::Idle) {
+        if (!m_tempFilePath.isEmpty()) {
+            QFile::remove(m_tempFilePath);
+        }
+        if (!m_verifyFilePath.isEmpty()) {
+            QFile::remove(m_verifyFilePath);
+        }
     }
 }
 
@@ -205,6 +296,87 @@ void EngineUpdater::setReleaseBaseUrl(const QUrl &baseUrl) {
 
 void EngineUpdater::setVerifyTimeoutMs(int timeoutMs) {
     m_verifyTimeoutMs = (timeoutMs > 0) ? timeoutMs : kDefaultVerifyTimeoutMs;
+}
+
+void EngineUpdater::setDownloadActiveChecker(std::function<bool()> checker) {
+    m_downloadActiveChecker = std::move(checker);
+}
+
+void EngineUpdater::setSimulatedMaxDownloadBytesForTesting(qint64 maxBytes) {
+    m_simulatedMaxDownloadBytes = maxBytes;
+}
+
+bool EngineUpdater::recoverFromBackupIfNeeded(const QString &targetDir, QString *recoveredFromOut) {
+    if (targetDir.isEmpty()) {
+        return false;
+    }
+    const QDir dir(targetDir);
+    const QString targetFilePath = dir.filePath(QStringLiteral("yt-dlp.exe"));
+
+    // Req 3: NEVER overwrite an existing structurally valid yt-dlp.exe with a .bak copy.
+    // A missing, 0-byte, or mid-PE truncated yt-dlp.exe CAN be auto-recovered from a valid .bak.
+    if (isStructurallyValidPe(targetFilePath)) {
+        return false;
+    }
+
+    QStringList candidates;
+    candidates.append(targetFilePath + QStringLiteral(".bak"));
+    for (int i = 1; i <= 64; ++i) {
+        candidates.append(QStringLiteral("%1.bak.%2").arg(targetFilePath).arg(i));
+    }
+
+    QString bestBakPath;
+    qint64 bestBakMtime = -1;
+    qint64 bestBakSize = 0;
+
+    for (const QString &cand : candidates) {
+        if (!isStructurallyValidPe(cand)) {
+            continue;
+        }
+        const QFileInfo fi(cand);
+        const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
+        if (bestBakPath.isEmpty() || mtime > bestBakMtime) {
+            bestBakPath = cand;
+            bestBakMtime = mtime;
+            bestBakSize = fi.size();
+        }
+    }
+
+    if (bestBakPath.isEmpty()) {
+        return false;
+    }
+
+    // Req 1: Never delete the last working copy. Copy to a temporary file first and swap atomically;
+    // only remove the backup after yt-dlp.exe is verified on disk. If CopyFileW fails (e.g. disk full),
+    // fall back to atomic same-volume MoveFileExW (0 extra disk blocks, never deletes on failure).
+    const QString recoverTmp = targetFilePath + QStringLiteral(".recover.tmp");
+    QFile::remove(recoverTmp);
+
+    bool restored = false;
+    if (copyFileOverwrite(bestBakPath, recoverTmp)) {
+        const QFileInfo tmpInfo(recoverTmp);
+        if (tmpInfo.exists() && tmpInfo.size() == bestBakSize &&
+            moveFileAtomicReplace(recoverTmp, targetFilePath)) {
+            const QFileInfo afterInfo(targetFilePath);
+            if (afterInfo.exists() && afterInfo.size() == bestBakSize) {
+                restored = true;
+                QFile::remove(bestBakPath); // Non-fatal if locked by an older process
+            }
+        }
+    }
+
+    if (!restored) {
+        QFile::remove(recoverTmp);
+        if (moveFileAtomicReplace(bestBakPath, targetFilePath)) {
+            const QFileInfo afterInfo(targetFilePath);
+            restored = (afterInfo.exists() && afterInfo.size() > 0);
+        }
+    }
+
+    if (restored && recoveredFromOut) {
+        *recoveredFromOut = bestBakPath;
+    }
+    return restored;
 }
 
 QString EngineUpdater::effectiveTargetDir() const {
@@ -238,29 +410,46 @@ QString EngineUpdater::parseExpectedSha256(const QByteArray &sumsData, const QSt
 void EngineUpdater::startUpdate() {
     if (m_isUpdating) return;
 
+    // Req 4: Never update or replace yt-dlp.exe while a download is running.
+    if (m_downloadActiveChecker && m_downloadActiveChecker()) {
+        emit finished(false, QStringLiteral("⚠  Нельзя обновлять движок во время активной загрузки!"));
+        return;
+    }
+
     const QString targetDir = effectiveTargetDir();
     m_targetFilePath = QDir(targetDir).filePath(QStringLiteral("yt-dlp.exe"));
     m_tempFilePath = QDir(targetDir).filePath(QStringLiteral("yt-dlp.exe.download"));
+    m_verifyFilePath = QDir(targetDir).filePath(QStringLiteral("yt-dlp.verify.exe"));
 
     const QString unwritableError = QString(
         "❌  Папка приложения недоступна для записи (%1). "
         "Запустите программу от имени администратора или перенесите её из защищённой папки (например, Program Files).")
         .arg(QDir::toNativeSeparators(targetDir));
 
-    // Pre-download permission & lock check: fail with a clear message before hitting the network
+    // Pre-download permission check: fail with a clear message before touching files or network.
     if (!probeDirectoryWritable(targetDir)) {
         emit finished(false, unwritableError);
         return;
+    }
+
+    // Auto-recover yt-dlp.exe from .bak if a previous crash left yt-dlp.exe missing or 0-byte.
+    QString recoveredFrom;
+    if (recoverFromBackupIfNeeded(targetDir, &recoveredFrom)) {
+        emit logEmitted(QStringLiteral("♻  Восстановлен рабочий yt-dlp.exe из резервной копии после прерванного обновления."));
     }
 
     if (QFile::exists(m_tempFilePath) && !QFile::remove(m_tempFilePath)) {
         emit finished(false, unwritableError);
         return;
     }
+    if (QFile::exists(m_verifyFilePath) && !QFile::remove(m_verifyFilePath)) {
+        emit finished(false, QStringLiteral("❌  Временный файл проверки yt-dlp.verify.exe занят другим процессом."));
+        return;
+    }
 
     const TargetReplaceCheck targetCheck = checkExistingTargetReplaceable(m_targetFilePath);
     if (targetCheck == TargetReplaceCheck::Locked) {
-        emit finished(false, "❌  Файл yt-dlp.exe сейчас занят другим процессом. Дождитесь завершения всех загрузок и повторите попытку.");
+        emit finished(false, QStringLiteral("❌  Файл yt-dlp.exe сейчас занят другим процессом. Дождитесь завершения всех загрузок и повторите попытку."));
         return;
     }
     if (targetCheck == TargetReplaceCheck::AccessDenied) {
@@ -274,14 +463,21 @@ void EngineUpdater::startUpdate() {
         m_file = nullptr;
     }
 
+    const QFileInfo initInfo(m_targetFilePath);
+    m_initialTargetExisted = initInfo.exists() && initInfo.isFile() && initInfo.size() > 0;
+    m_initialTargetSha256 = m_initialTargetExisted ? computeFileSha256(m_targetFilePath) : QString();
+
     m_isUpdating = true;
     m_stage = Stage::FetchingChecksums;
     m_checksumBuffer.clear();
     m_expectedSha256.clear();
     m_writeError = false;
+    m_verifyHandled = false;
+    m_swapStarted = false;
+    m_downloadedBytesWritten = 0;
 
-    emit logEmitted("🔄  Запуск обновления движка (yt-dlp)...");
-    emit statusEmitted("🔐  Получение контрольных сумм SHA2-256SUMS...");
+    emit logEmitted(QStringLiteral("🔄  Запуск обновления движка (yt-dlp)..."));
+    emit statusEmitted(QStringLiteral("🔐  Получение контрольных сумм SHA2-256SUMS..."));
 
     const QUrl sumsUrl = buildReleaseFileUrl(effectiveReleaseBaseUrl(), QStringLiteral("SHA2-256SUMS"));
     QNetworkRequest request(sumsUrl);
@@ -291,6 +487,78 @@ void EngineUpdater::startUpdate() {
     m_reply = m_nam->get(request);
     connect(m_reply, &QNetworkReply::readyRead, this, &EngineUpdater::onReadyRead);
     connect(m_reply, &QNetworkReply::finished, this, &EngineUpdater::onReplyFinished);
+}
+
+void EngineUpdater::cancelUpdate() {
+    if (!m_isUpdating || m_stage == Stage::Idle || m_stage == Stage::Cancelling) {
+        return;
+    }
+
+    const Stage prevStage = m_stage;
+    m_stage = Stage::Cancelling;
+
+    if (m_verifyTimer) {
+        m_verifyTimer->stop();
+    }
+
+    if (prevStage == Stage::FetchingChecksums || prevStage == Stage::DownloadingBinary) {
+        if (m_reply) {
+            m_reply->disconnect(this);
+            m_reply->abort();
+            m_reply->deleteLater();
+            m_reply = nullptr;
+        }
+        if (m_file) {
+            m_file->close();
+            delete m_file;
+            m_file = nullptr;
+        }
+        if (!m_tempFilePath.isEmpty()) {
+            QFile::remove(m_tempFilePath);
+        }
+        m_checksumBuffer.clear();
+        failUpdate(QStringLiteral("✕  Обновление движка отменено."));
+        return;
+    }
+
+    // Stage::VerifyingBinary: kill probe asynchronously and clean up yt-dlp.verify.exe without blocking GUI.
+    m_verifyHandled = true;
+    if (m_verifyProcess && m_verifyProcess->state() != QProcess::NotRunning) {
+        m_verifyProcess->disconnect(this);
+        connect(m_verifyProcess,
+                QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this,
+                [this](int, QProcess::ExitStatus) { tryCleanupCancelledVerify(0); });
+        m_verifyProcess->kill();
+        QTimer::singleShot(300, this, [this]() { tryCleanupCancelledVerify(0); });
+    } else {
+        tryCleanupCancelledVerify(0);
+    }
+}
+
+void EngineUpdater::tryCleanupCancelledVerify(int attempt) {
+    if (m_stage != Stage::Cancelling) {
+        return;
+    }
+    if (m_verifyProcess) {
+        if (m_verifyProcess->state() != QProcess::NotRunning && attempt < 25) {
+            QTimer::singleShot(40, this, [this, attempt]() { tryCleanupCancelledVerify(attempt + 1); });
+            return;
+        }
+        m_verifyProcess->disconnect(this);
+        m_verifyProcess->deleteLater();
+        m_verifyProcess = nullptr;
+    }
+    if (!m_verifyFilePath.isEmpty() && QFile::exists(m_verifyFilePath)) {
+        if (!QFile::remove(m_verifyFilePath) && attempt < 25) {
+            QTimer::singleShot(40, this, [this, attempt]() { tryCleanupCancelledVerify(attempt + 1); });
+            return;
+        }
+    }
+    if (!m_tempFilePath.isEmpty() && QFile::exists(m_tempFilePath)) {
+        QFile::remove(m_tempFilePath);
+    }
+    failUpdate(QStringLiteral("✕  Обновление движка отменено."));
 }
 
 void EngineUpdater::startBinaryDownload() {
@@ -304,13 +572,14 @@ void EngineUpdater::startBinaryDownload() {
     if (!m_file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         delete m_file;
         m_file = nullptr;
-        failUpdate("❌  Не удалось создать временный файл yt-dlp.exe.download для скачивания.");
+        failUpdate(QStringLiteral("❌  Не удалось создать временный файл yt-dlp.exe.download для скачивания."));
         return;
     }
 
     m_stage = Stage::DownloadingBinary;
     m_writeError = false;
-    emit statusEmitted("🔄  Скачивание yt-dlp.exe...");
+    m_downloadedBytesWritten = 0;
+    emit statusEmitted(QStringLiteral("🔄  Скачивание yt-dlp.exe..."));
 
     const QUrl binaryUrl = buildReleaseFileUrl(effectiveReleaseBaseUrl(), QStringLiteral("yt-dlp.exe"));
     QNetworkRequest request(binaryUrl);
@@ -335,7 +604,7 @@ void EngineUpdater::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal) 
 }
 
 void EngineUpdater::onReadyRead() {
-    if (!m_reply) {
+    if (!m_reply || m_stage == Stage::Cancelling) {
         return;
     }
     if (m_stage == Stage::FetchingChecksums) {
@@ -348,16 +617,29 @@ void EngineUpdater::onReadyRead() {
         }
     } else if (m_stage == Stage::DownloadingBinary && m_file) {
         const QByteArray chunk = m_reply->readAll();
-        if (!chunk.isEmpty() && m_file->write(chunk) != chunk.size()) {
-            m_writeError = true;
-            m_reply->abort();
+        if (!chunk.isEmpty()) {
+            if (m_simulatedMaxDownloadBytes >= 0 &&
+                m_downloadedBytesWritten + chunk.size() > m_simulatedMaxDownloadBytes) {
+                m_writeError = true;
+                m_reply->abort();
+                return;
+            }
+            if (m_file->write(chunk) != chunk.size()) {
+                m_writeError = true;
+                m_reply->abort();
+                return;
+            }
+            m_downloadedBytesWritten += chunk.size();
         }
     }
 }
 
 void EngineUpdater::onReplyFinished() {
+    if (m_stage == Stage::Cancelling) {
+        return;
+    }
     if (!m_reply) {
-        failUpdate("❌  Неизвестная ошибка загрузки.");
+        failUpdate(QStringLiteral("❌  Неизвестная ошибка загрузки."));
         return;
     }
     if (m_stage == Stage::FetchingChecksums) {
@@ -391,8 +673,22 @@ void EngineUpdater::handleChecksumsFinished() {
 
     m_expectedSha256 = parseExpectedSha256(m_checksumBuffer, QStringLiteral("yt-dlp.exe"));
     if (m_expectedSha256.isEmpty()) {
-        failUpdate("❌  В файле SHA2-256SUMS не найдена контрольная сумма для yt-dlp.exe. Обновление отменено.");
+        failUpdate(QStringLiteral("❌  В файле SHA2-256SUMS не найдена контрольная сумма для yt-dlp.exe. Обновление отменено."));
         return;
+    }
+
+    // Local SHA-256 skip check: if existing yt-dlp.exe already matches official SHA2-256SUMS, skip download.
+    // Keep any existing .bak intact here (e.g. a backup intentionally retained after a --version timeout).
+    const QFileInfo targetInfo(m_targetFilePath);
+    if (targetInfo.exists() && targetInfo.isFile() && targetInfo.size() > 0) {
+        const QString localSha = computeFileSha256(m_targetFilePath);
+        if (!localSha.isEmpty() && localSha == m_expectedSha256) {
+            m_stage = Stage::Idle;
+            m_isUpdating = false;
+            emit logEmitted(QStringLiteral("✅  Движок (yt-dlp) уже обновлён до актуальной версии (SHA-256 совпадает)."));
+            emit finished(true, QStringLiteral("✅  Движок уже актуален"));
+            return;
+        }
     }
 
     startBinaryDownload();
@@ -404,17 +700,24 @@ void EngineUpdater::handleBinaryFinished() {
 
     if (!m_file) {
         reply->deleteLater();
-        failUpdate("❌  Неизвестная ошибка записи временного файла.");
+        failUpdate(QStringLiteral("❌  Неизвестная ошибка записи временного файла."));
         return;
     }
 
     if (reply->bytesAvailable() > 0 && !m_writeError) {
         const QByteArray rest = reply->readAll();
-        if (!rest.isEmpty() && m_file->write(rest) != rest.size()) {
-            m_writeError = true;
+        if (!rest.isEmpty()) {
+            if (m_simulatedMaxDownloadBytes >= 0 &&
+                m_downloadedBytesWritten + rest.size() > m_simulatedMaxDownloadBytes) {
+                m_writeError = true;
+            } else if (m_file->write(rest) != rest.size()) {
+                m_writeError = true;
+            } else {
+                m_downloadedBytesWritten += rest.size();
+            }
         }
     }
-    if (!m_file->flush()) {
+    if (!m_writeError && !m_file->flush()) {
         m_writeError = true;
     }
     m_file->close();
@@ -422,128 +725,349 @@ void EngineUpdater::handleBinaryFinished() {
     m_file = nullptr;
 
     const bool httpOk = isHttpSuccess(reply);
+    const QVariant contentLengthVar = reply->header(QNetworkRequest::ContentLengthHeader);
+    const qint64 expectedContentLength = contentLengthVar.isValid() ? contentLengthVar.toLongLong() : -1;
     const QString errStr = reply->errorString();
     reply->deleteLater();
 
     if (!httpOk || m_writeError) {
-        removeFileWithRetry(m_tempFilePath);
-        failUpdate(QString("❌  Не удалось скачать новый yt-dlp.exe — %1").arg(m_writeError ? QStringLiteral("ошибка записи на диск") : errStr));
+        QFile::remove(m_tempFilePath);
+        failUpdate(QString("❌  Не удалось скачать новый yt-dlp.exe — %1")
+                       .arg(m_writeError ? QStringLiteral("ошибка записи на диск") : errStr));
         return;
     }
 
-    if (QFileInfo(m_tempFilePath).size() <= 0) {
-        removeFileWithRetry(m_tempFilePath);
-        failUpdate("❌  Скачанный файл yt-dlp.exe пуст. Старая версия сохранена.");
+    const qint64 downloadedSize = QFileInfo(m_tempFilePath).size();
+    if (downloadedSize <= 0 || (expectedContentLength > 0 && downloadedSize != expectedContentLength)) {
+        QFile::remove(m_tempFilePath);
+        failUpdate(QStringLiteral("❌  Скачанный файл yt-dlp.exe неполон или пуст. Старая версия сохранена."));
         return;
     }
 
-    // Verify SHA-256 against SHA2-256SUMS from the same release BEFORE touching the installed binary
-    emit statusEmitted("🔐  Проверка контрольной суммы SHA-256...");
+    // Req 2: Verify SHA-256 against SHA2-256SUMS BEFORE launching --version or touching yt-dlp.exe.
+    emit statusEmitted(QStringLiteral("🔐  Проверка контрольной суммы SHA-256..."));
     const QString actualSha256 = computeFileSha256(m_tempFilePath);
     if (actualSha256.isEmpty() || actualSha256 != m_expectedSha256) {
-        removeFileWithRetry(m_tempFilePath);
+        QFile::remove(m_tempFilePath);
         failUpdate(QString("❌  Контрольная сумма SHA-256 скачанного yt-dlp.exe не совпала (ожидалась %1..., получена %2...). Старая версия сохранена.")
                        .arg(m_expectedSha256.left(12), actualSha256.isEmpty() ? QStringLiteral("<ошибка чтения>") : actualSha256.left(12)));
         return;
     }
 
-    // Safe swap: rename existing yt-dlp.exe -> .bak (or fallback .bak.N if a stale .bak is locked
-    // by a still-running older process), move new binary in, verify --version, then clean up backups.
-    const bool hadExisting = QFile::exists(m_targetFilePath);
-    QString backupPath;
-
-    if (hadExisting) {
-        backupPath = chooseAvailableBackupPath(m_targetFilePath);
-        if (backupPath.isEmpty()) {
-            removeFileWithRetry(m_tempFilePath);
-            failUpdate("❌  Не удалось выбрать свободное имя резервной копии yt-dlp.exe.bak. Старая версия сохранена.");
-            return;
-        }
-        if (!renameFileWithRetry(m_targetFilePath, backupPath)) {
-            removeFileWithRetry(m_tempFilePath);
-            failUpdate("❌  Не удалось переименовать текущий yt-dlp.exe в резервную копию (возможно, файл занят). Старая версия сохранена.");
-            return;
-        }
-    }
-
-    if (!renameFileWithRetry(m_tempFilePath, m_targetFilePath)) {
-        removeFileWithRetry(m_tempFilePath);
-        const bool restored = !hadExisting || renameFileWithRetry(backupPath, m_targetFilePath);
-        failUpdate(restored
-            ? "❌  Не удалось переместить новый yt-dlp.exe; предыдущая версия восстановлена."
-            : "❌  Ошибка при замене yt-dlp.exe и не удалось восстановить резервную копию.");
+    // Stage as .exe for asynchronous --version verification without touching existing yt-dlp.exe.
+    QFile::remove(m_verifyFilePath);
+    if (!moveFileAtomicReplace(m_tempFilePath, m_verifyFilePath)) {
+        QFile::remove(m_tempFilePath);
+        failUpdate(QStringLiteral("❌  Не удалось подготовить временный файл проверки yt-dlp.verify.exe. Старая версия сохранена."));
         return;
     }
 
-    emit statusEmitted("🧪  Проверка запуска нового yt-dlp.exe (--version)...");
+    startVerifyBinary();
+}
+
+void EngineUpdater::startVerifyBinary() {
+    m_stage = Stage::VerifyingBinary;
+    m_verifyHandled = false;
+    m_swapStarted = false;
+    emit statusEmitted(QStringLiteral("🧪  Проверка запуска нового yt-dlp.exe (--version)..."));
+
+    if (m_verifyProcess) {
+        m_verifyProcess->disconnect(this);
+        m_verifyProcess->deleteLater();
+        m_verifyProcess = nullptr;
+    }
+    if (!m_verifyTimer) {
+        m_verifyTimer = new QTimer(this);
+        m_verifyTimer->setSingleShot(true);
+        connect(m_verifyTimer, &QTimer::timeout, this, &EngineUpdater::onVerifyTimeout);
+    }
+
+    m_verifyProcess = new QProcess(this);
+    m_verifyProcess->setProcessChannelMode(QProcess::SeparateChannels);
+#ifdef Q_OS_WIN
+    m_verifyProcess->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
+        args->flags |= CREATE_NO_WINDOW;
+    });
+#endif
+
+    connect(m_verifyProcess, &QProcess::started, m_verifyProcess, [proc = m_verifyProcess]() {
+        proc->closeWriteChannel();
+    });
+    connect(m_verifyProcess, &QProcess::errorOccurred, this, &EngineUpdater::onVerifyProcessError);
+    connect(m_verifyProcess,
+            QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this,
+            &EngineUpdater::onVerifyProcessFinished);
+
+    m_verifyTimer->start(m_verifyTimeoutMs);
+
+    // Req 5: Suppress Windows error popups (both 16-bit MZ CreateProcessInternalW popup on calling
+    // thread and child loader/GPF popups inherited by the child process) with zero GUI blocking.
+#ifdef Q_OS_WIN
+    DWORD prevThreadMode = 0;
+    const BOOL hadThreadMode = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &prevThreadMode);
+    const UINT prevProcMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+    m_verifyProcess->start(m_verifyFilePath, {QStringLiteral("--version")});
+#ifdef Q_OS_WIN
+    SetErrorMode(prevProcMode);
+    if (hadThreadMode) {
+        SetThreadErrorMode(prevThreadMode, nullptr);
+    }
+#endif
+}
+
+void EngineUpdater::onVerifyProcessError(QProcess::ProcessError error) {
+    if (error != QProcess::FailedToStart) {
+        return;
+    }
+    if (m_stage != Stage::VerifyingBinary || m_verifyHandled) {
+        return;
+    }
+    m_verifyHandled = true;
+    if (m_verifyTimer) {
+        m_verifyTimer->stop();
+    }
+    if (m_verifyProcess) {
+        m_verifyProcess->disconnect(this);
+        m_verifyProcess->deleteLater();
+        m_verifyProcess = nullptr;
+    }
+
+    QFile::remove(m_verifyFilePath);
+    const bool hasExisting = QFileInfo::exists(m_targetFilePath) && QFileInfo(m_targetFilePath).size() > 0;
+    failUpdate(hasExisting
+        ? QStringLiteral("❌  Новый yt-dlp.exe не прошёл проверку запуска (не удалось запустить процесс). Предыдущая рабочая версия сохранена.")
+        : QStringLiteral("❌  Скачанный yt-dlp.exe не прошёл проверку запуска (не удалось запустить процесс) и был удалён."));
+}
+
+void EngineUpdater::onVerifyProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    if (m_stage != Stage::VerifyingBinary || m_verifyHandled) {
+        return;
+    }
+    m_verifyHandled = true;
+    if (m_verifyTimer) {
+        m_verifyTimer->stop();
+    }
+
     QString versionStr;
-    QString verifyErr;
-    if (!verifyDownloadedBinary(m_targetFilePath, versionStr, verifyErr)) {
-        const bool removedBad = removeFileWithRetry(m_targetFilePath);
-        if (hadExisting) {
-            const bool restored = removedBad && renameFileWithRetry(backupPath, m_targetFilePath);
-            failUpdate(restored
-                ? QString("❌  Новый yt-dlp.exe не прошёл проверку запуска (%1). Восстановлена предыдущая рабочая версия.").arg(verifyErr)
-                : QString("❌  Новый yt-dlp.exe не прошёл проверку запуска (%1), и не удалось восстановить резервную копию.").arg(verifyErr));
-        } else {
-            failUpdate(QString("❌  Скачанный yt-dlp.exe не прошёл проверку запуска (%1) и был удалён.").arg(verifyErr));
-        }
+    if (m_verifyProcess) {
+        versionStr = QString::fromUtf8(m_verifyProcess->readAllStandardOutput()).trimmed();
+        m_verifyProcess->disconnect(this);
+        m_verifyProcess->deleteLater();
+        m_verifyProcess = nullptr;
+    }
+
+    if (exitStatus != QProcess::NormalExit || exitCode != 0 || versionStr.isEmpty()) {
+        QFile::remove(m_verifyFilePath);
+        const QString reason = (exitStatus != QProcess::NormalExit)
+            ? QStringLiteral("аварийное завершение процесса")
+            : ((exitCode != 0) ? QStringLiteral("код выхода %1").arg(exitCode) : QStringLiteral("пустой вывод --version"));
+        const bool hasExisting = QFileInfo::exists(m_targetFilePath) && QFileInfo(m_targetFilePath).size() > 0;
+        failUpdate(hasExisting
+            ? QString("❌  Новый yt-dlp.exe не прошёл проверку запуска (%1). Предыдущая рабочая версия сохранена.").arg(reason)
+            : QString("❌  Скачанный yt-dlp.exe не прошёл проверку запуска (%1) и был удалён.").arg(reason));
         return;
     }
 
-    if (!backupPath.isEmpty() && QFile::exists(backupPath)) {
-        // Non-fatal if the old process is still running from the renamed backup image
-        removeFileWithRetry(backupPath, 2, 50);
+    trySwapWhenVerifyUnlocked(versionStr, false, 0);
+}
+
+void EngineUpdater::onVerifyTimeout() {
+    if (m_stage != Stage::VerifyingBinary || m_verifyHandled) {
+        return;
     }
-    cleanupUnlockedStaleBackups(m_targetFilePath);
+    m_verifyHandled = true;
+
+    // Req 5: A timeout alone (e.g. antivirus scan / slow disk) on a SHA-256-verified binary
+    // must NOT trigger deletion or rollback. Kill the probe asynchronously and keep/install the verified binary.
+    if (m_verifyProcess && m_verifyProcess->state() != QProcess::NotRunning) {
+        m_verifyProcess->disconnect(this);
+        connect(m_verifyProcess,
+                QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this,
+                [this](int, QProcess::ExitStatus) { tryFinishTimeoutVerify(0); });
+        m_verifyProcess->kill();
+        QTimer::singleShot(300, this, [this]() { tryFinishTimeoutVerify(0); });
+    } else {
+        tryFinishTimeoutVerify(0);
+    }
+}
+
+void EngineUpdater::tryFinishTimeoutVerify(int attempt) {
+    if (m_stage == Stage::Cancelling) {
+        tryCleanupCancelledVerify(0);
+        return;
+    }
+    if (!m_isUpdating || m_stage != Stage::VerifyingBinary || m_swapStarted) {
+        return;
+    }
+    if (m_verifyProcess) {
+        if (m_verifyProcess->state() != QProcess::NotRunning && attempt < 25) {
+            QTimer::singleShot(40, this, [this, attempt]() { tryFinishTimeoutVerify(attempt + 1); });
+            return;
+        }
+        m_verifyProcess->disconnect(this);
+        m_verifyProcess->deleteLater();
+        m_verifyProcess = nullptr;
+    }
+    m_swapStarted = true;
+    trySwapWhenVerifyUnlocked(QString(), true, 0);
+}
+
+void EngineUpdater::trySwapWhenVerifyUnlocked(const QString &versionStr, bool verifyTimedOut, int attempt) {
+    if (m_stage == Stage::Cancelling) {
+        tryCleanupCancelledVerify(0);
+        return;
+    }
+    if (!m_isUpdating || m_stage != Stage::VerifyingBinary) {
+        return;
+    }
+    if (checkExistingTargetReplaceable(m_verifyFilePath) == TargetReplaceCheck::Locked && attempt < 25) {
+        QTimer::singleShot(40, this, [this, versionStr, verifyTimedOut, attempt]() {
+            trySwapWhenVerifyUnlocked(versionStr, verifyTimedOut, attempt + 1);
+        });
+        return;
+    }
+    commitVerifiedBinarySwap(versionStr, verifyTimedOut);
+}
+
+void EngineUpdater::commitVerifiedBinarySwap(const QString &versionStr, bool verifyTimedOut) {
+    if (m_stage == Stage::Cancelling) {
+        tryCleanupCancelledVerify(0);
+        return;
+    }
+    if (!m_isUpdating || m_stage != Stage::VerifyingBinary) {
+        return;
+    }
+
+    // Req 4: Re-check that no download became active while we were downloading/verifying.
+    if (m_downloadActiveChecker && m_downloadActiveChecker()) {
+        QFile::remove(m_verifyFilePath);
+        failUpdate(QStringLiteral("⚠  Нельзя заменять yt-dlp.exe во время активной загрузки. Старая версия сохранена."));
+        return;
+    }
+
+    const TargetReplaceCheck targetCheck = checkExistingTargetReplaceable(m_targetFilePath);
+    if (targetCheck == TargetReplaceCheck::Locked) {
+        QFile::remove(m_verifyFilePath);
+        failUpdate(QStringLiteral("❌  Файл yt-dlp.exe сейчас занят другим процессом. Старая версия сохранена."));
+        return;
+    }
+    if (targetCheck == TargetReplaceCheck::AccessDenied) {
+        QFile::remove(m_verifyFilePath);
+        failUpdate(QStringLiteral("❌  Нет прав доступа для замены yt-dlp.exe. Старая версия сохранена."));
+        return;
+    }
+
+    const QFileInfo curTargetInfo(m_targetFilePath);
+    const bool hadExisting = curTargetInfo.exists() && curTargetInfo.isFile() && curTargetInfo.size() > 0;
+    if (hadExisting) {
+        const QString curSha = computeFileSha256(m_targetFilePath);
+        if (!curSha.isEmpty() && curSha == m_expectedSha256) {
+            QFile::remove(m_verifyFilePath);
+            cleanupUnlockedStaleBackups(m_targetFilePath);
+            m_stage = Stage::Idle;
+            m_isUpdating = false;
+            emit logEmitted(QStringLiteral("✅  Движок (yt-dlp) уже обновлён до актуальной версии."));
+            emit finished(true, QStringLiteral("✅  Движок уже актуален"));
+            return;
+        }
+        // Req 3: If the user manually replaced yt-dlp.exe while this update was running, never overwrite it.
+        if (m_initialTargetExisted && !m_initialTargetSha256.isEmpty() && !curSha.isEmpty() &&
+            curSha != m_initialTargetSha256) {
+            QFile::remove(m_verifyFilePath);
+            failUpdate(QStringLiteral("⚠  Файл yt-dlp.exe был обновлён извне во время загрузки. Новая пользовательская версия сохранена."));
+            return;
+        }
+    }
+
+    // Conditional CopyFileW backup:
+    // - If yt-dlp.exe does not exist yet (fresh install), skip CopyFileW.
+    // - If yt-dlp.exe exists, copy it into .bak (or .bak.N if .bak is locked); if CopyFileW fails,
+    //   abort BEFORE MoveFileExW so the existing working yt-dlp.exe is never touched.
+    QString backupPath;
+    if (hadExisting) {
+        QStringList candidates;
+        candidates.append(m_targetFilePath + QStringLiteral(".bak"));
+        for (int i = 1; i <= 64; ++i) {
+            candidates.append(QStringLiteral("%1.bak.%2").arg(m_targetFilePath).arg(i));
+        }
+
+        const qint64 expectedBackupSize = curTargetInfo.size();
+        for (const QString &cand : candidates) {
+            const QFileInfo candInfo(cand);
+            const bool existedBefore = candInfo.exists();
+            if (existedBefore && candInfo.isDir()) {
+                continue;
+            }
+            unsigned long copyErr = 0;
+            if (copyFileOverwrite(m_targetFilePath, cand, &copyErr)) {
+                const QFileInfo copiedInfo(cand);
+                if (copiedInfo.exists() && copiedInfo.size() == expectedBackupSize) {
+                    backupPath = cand;
+                    break;
+                }
+                if (!existedBefore) {
+                    QFile::remove(cand);
+                }
+            } else {
+                if (!existedBefore && QFileInfo::exists(cand)) {
+                    QFile::remove(cand);
+                }
+#ifdef Q_OS_WIN
+                if (copyErr == ERROR_DISK_FULL || copyErr == ERROR_HANDLE_DISK_FULL) {
+                    break;
+                }
+#endif
+            }
+        }
+
+        if (backupPath.isEmpty()) {
+            QFile::remove(m_verifyFilePath);
+            failUpdate(QStringLiteral("❌  Не удалось создать резервную копию yt-dlp.exe.bak (недостаточно места или нет доступа). Текущая рабочая версия сохранена."));
+            return;
+        }
+    }
+
+    // Atomic replacement via MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH).
+    unsigned long moveErr = 0;
+    if (!moveFileAtomicReplace(m_verifyFilePath, m_targetFilePath, &moveErr)) {
+        QFile::remove(m_verifyFilePath);
+        const QFileInfo afterFailInfo(m_targetFilePath);
+        if (!afterFailInfo.exists() || afterFailInfo.size() <= 0) {
+            recoverFromBackupIfNeeded(effectiveTargetDir());
+        } else if (!backupPath.isEmpty()) {
+            QFile::remove(backupPath);
+        }
+        failUpdate(QString("❌  Не удалось заменить yt-dlp.exe (код ошибки %1). Предыдущая рабочая версия сохранена.").arg(moveErr));
+        return;
+    }
+
+    // Keep .bak when verifyTimedOut=true because the newly installed binary never completed --version.
+    if (!verifyTimedOut) {
+        if (!backupPath.isEmpty() && QFile::exists(backupPath)) {
+            // Non-fatal if an older process is still mapped on a stale backup
+            QFile::remove(backupPath);
+        }
+        cleanupUnlockedStaleBackups(m_targetFilePath);
+    }
 
     m_stage = Stage::Idle;
     m_isUpdating = false;
-    emit logEmitted(QString("✅  Движок (yt-dlp) успешно обновлён до версии %1!").arg(versionStr));
-    emit finished(true, QString("✅  Движок обновлён (%1)").arg(versionStr));
-}
-
-bool EngineUpdater::verifyDownloadedBinary(const QString &binaryPath, QString &versionOut, QString &errorDetail) const {
-    QProcess proc;
-    proc.setProcessChannelMode(QProcess::SeparateChannels);
-
-#ifdef Q_OS_WIN
-    const UINT prevErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-#endif
-    proc.start(binaryPath, {QStringLiteral("--version")});
-    const bool started = proc.waitForStarted(5000);
-#ifdef Q_OS_WIN
-    SetErrorMode(prevErrorMode);
-#endif
-
-    if (!started) {
-        errorDetail = QStringLiteral("не удалось запустить процесс");
-        return false;
+    if (verifyTimedOut) {
+        emit logEmitted(QStringLiteral("⚠  Проверка --version превысила время ожидания (возможна проверка антивирусом), но SHA-256 проверен — новая версия установлена."));
+        emit finished(true, QStringLiteral("✅  Движок обновлён (SHA-256 проверен; таймаут --version)"));
+    } else {
+        emit logEmitted(QString("✅  Движок (yt-dlp) успешно обновлён до версии %1!").arg(versionStr));
+        emit finished(true, QString("✅  Движок обновлён (%1)").arg(versionStr));
     }
-
-    proc.closeWriteChannel();
-
-    if (!proc.waitForFinished(m_verifyTimeoutMs)) {
-        proc.kill();
-        proc.waitForFinished(2000);
-        errorDetail = QStringLiteral("превышено время ожидания --version");
-        return false;
-    }
-
-    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
-        errorDetail = QStringLiteral("код выхода %1").arg(proc.exitCode());
-        return false;
-    }
-
-    versionOut = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
-    if (versionOut.isEmpty()) {
-        errorDetail = QStringLiteral("пустой вывод --version");
-        return false;
-    }
-    return true;
 }
 
 void EngineUpdater::failUpdate(const QString &message) {
+    if (m_verifyTimer) {
+        m_verifyTimer->stop();
+    }
     m_stage = Stage::Idle;
     m_isUpdating = false;
     emit finished(false, message);

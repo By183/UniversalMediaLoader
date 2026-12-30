@@ -7,6 +7,74 @@
 #include <QDebug>
 #include <windows.h>
 
+namespace {
+
+bool isStructurallyValidPe(const QString &filePath) {
+    const QFileInfo fi(filePath);
+    const qint64 fileSize = fi.size();
+    if (!fi.exists() || !fi.isFile() || fileSize < 256) {
+        return false;
+    }
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray head = f.read(4096);
+    f.close();
+    if (head.size() < 64 || head[0] != 'M' || head[1] != 'Z') {
+        return false;
+    }
+    const quint32 peOffset =
+        static_cast<quint8>(head[0x3C]) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3D])) << 8) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3E])) << 16) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3F])) << 24);
+    if (peOffset < 64 || static_cast<qint64>(peOffset) + 24 > head.size()) {
+        return false;
+    }
+    if (head[peOffset] != 'P' || head[peOffset + 1] != 'E' ||
+        head[peOffset + 2] != '\0' || head[peOffset + 3] != '\0') {
+        return false;
+    }
+    const quint16 numSections =
+        static_cast<quint8>(head[peOffset + 6]) |
+        (static_cast<quint16>(static_cast<quint8>(head[peOffset + 7])) << 8);
+    const quint16 optHeaderSize =
+        static_cast<quint8>(head[peOffset + 20]) |
+        (static_cast<quint16>(static_cast<quint8>(head[peOffset + 21])) << 8);
+    if (numSections == 0 || numSections > 96 || optHeaderSize < 96) {
+        return false;
+    }
+    const qint64 secTableOffset = static_cast<qint64>(peOffset) + 24 + optHeaderSize;
+    const qint64 secTableEnd = secTableOffset + static_cast<qint64>(numSections) * 40;
+    if (secTableEnd > head.size() || secTableEnd > fileSize) {
+        return false;
+    }
+    qint64 minRequiredSize = secTableEnd;
+    for (quint16 i = 0; i < numSections; ++i) {
+        const qint64 sh = secTableOffset + static_cast<qint64>(i) * 40;
+        const quint32 rawSize =
+            static_cast<quint8>(head[sh + 16]) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 17])) << 8) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 18])) << 16) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 19])) << 24);
+        const quint32 rawPtr =
+            static_cast<quint8>(head[sh + 20]) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 21])) << 8) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 22])) << 16) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 23])) << 24);
+        if (rawSize > 0) {
+            const qint64 secEnd = static_cast<qint64>(rawPtr) + static_cast<qint64>(rawSize);
+            if (secEnd > minRequiredSize) {
+                minRequiredSize = secEnd;
+            }
+        }
+    }
+    return fileSize >= minRequiredSize;
+}
+
+} // namespace
+
 QString EmbeddedToolsManager::resolveToolsDirPath() {
     const QString envOverride = qEnvironmentVariable("UML_TOOLS_DIR").trimmed();
     if (!envOverride.isEmpty()) {
@@ -51,6 +119,14 @@ bool EmbeddedToolsManager::extractResourceIfMissing(
     if (targetInfo.exists() && targetInfo.isFile() && targetInfo.size() == static_cast<qint64>(resSize)) {
         qDebug() << "[EMBEDDED_TOOLS] Tool already extracted & size matches:" << targetFilePath
                  << "(" << resSize << "bytes)";
+        return true;
+    }
+
+    // Only yt-dlp.exe is user-updatable: preserve an existing structurally valid PE yt-dlp.exe,
+    // while repairing/updating all other embedded tools (ffmpeg.exe, ffprobe.exe) whenever size differs.
+    if (targetInfo.fileName().compare(QStringLiteral("yt-dlp.exe"), Qt::CaseInsensitive) == 0 &&
+        isStructurallyValidPe(targetFilePath)) {
+        qDebug() << "[EMBEDDED_TOOLS] Preserving existing valid yt-dlp.exe:" << targetFilePath;
         return true;
     }
 
