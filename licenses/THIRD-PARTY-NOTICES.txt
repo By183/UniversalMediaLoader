@@ -1,20 +1,27 @@
-Third-Party Notices for Universal Media Loader v2.0.1
+Third-Party Notices for Universal Media Loader v2.0.2
 =====================================================
 
 | Component | Version | License | URL |
 | --- | --- | --- | --- |
-| Universal Media Loader | 2.0.1 | MIT | https://github.com/By183/UniversalMediaLoader |
-| yt-dlp (yt-dlp.exe) | 2026.12.12 | The Unlicense | https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12 |
+| Universal Media Loader (UniversalMediaLoader.exe) | 2.0.2 | MIT | https://github.com/By183/UniversalMediaLoader |
+| yt-dlp (yt-dlp.exe, standalone PyInstaller binary) | 2026.12.12 | The Unlicense (yt-dlp source) + bundled third-party licenses incl. GPL-2.0+, GPL-3.0+, LGPL-2.1+/3.0+, MPL-2.0, PSF-2.0, Apache-2.0, MIT, BSD (see LICENSE-yt-dlp-third-party.txt) | https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12 |
 | QuickJS-NG (tools/qjs.exe) | 0.18.0 | MIT | https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0 |
-| FFmpeg & FFprobe (gyan.dev essentials) | 7.1 | GPL-3.0-or-later | https://github.com/GyanD/codexffmpeg/releases/tag/7.1 |
+| FFmpeg & FFprobe (tools/ffmpeg.exe, tools/ffprobe.exe; gyan.dev essentials) | 7.1 | GPL-3.0-or-later | https://github.com/GyanD/codexffmpeg/releases/tag/7.1 |
 | FFmpeg 7.1 Source Code | 7.1 | GPL-3.0-or-later | https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz |
-| Qt 6 (Core, Gui, Widgets, Network, Svg) | 6.8.3 | LGPL-3.0-only | https://download.qt.io/archive/qt/6.8/6.8.3/single/ |
-| Microsoft Visual C++ Runtime (CRT DLLs) | 14.51.36247.0 | Microsoft Visual Studio License Terms | https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist |
+| Qt 6 (Core, Gui, Widgets, Network, Svg, qtimageformats plugins, opengl32sw) | 6.8.3 | LGPL-3.0-only (+ bundled third-party libraries) | https://download.qt.io/archive/qt/6.8/6.8.3/single/ |
+| Microsoft Visual C++ Runtime (CRT DLLs) | 14.x (MSVC x64) | Microsoft Visual Studio License Terms | https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist |
 
-Detailed license texts and notices are provided in this directory:
+In-App Engine Updater Notice:
+  The built-in "Обновить движок" button downloads updated yt-dlp.exe binaries directly
+  from the official upstream yt-dlp GitHub Releases (https://github.com/yt-dlp/yt-dlp/releases)
+  and verifies them against upstream SHA2-256SUMS.
+
+Detailed verbatim license texts and notices provided in this directory:
 - LICENSE-UniversalMediaLoader.txt (MIT)
-- LICENSE-FFmpeg-GPLv3.txt (GNU GPL v3)
-- NOTICE-FFmpeg.txt (FFmpeg / FFprobe 7.1 notice and source links)
-- NOTICE-Qt.txt (Qt 6.8.3 LGPL v3 dynamic linking notice and source links)
-- LICENSE-yt-dlp.txt (The Unlicense)
-- LICENSE-QuickJS-NG.txt (MIT)
+- LICENSE-FFmpeg-GPLv3.txt (GNU GPL v3, verbatim)
+- NOTICE-FFmpeg.txt (tools/ffmpeg.exe & tools/ffprobe.exe 7.1 notice, SHA-256, -buildconf, source info)
+- LICENSE-Qt-LGPLv3.txt (GNU LGPL v3, verbatim)
+- NOTICE-Qt.txt (Qt 6.8.3 LGPL v3 dynamic linking notice, plugins, and source links)
+- LICENSE-yt-dlp.txt (yt-dlp The Unlicense + upstream updater and bundled-dependencies notice)
+- LICENSE-yt-dlp-third-party.txt (verbatim THIRD_PARTY_LICENSES.txt extracted from shipped yt-dlp.exe)
+- LICENSE-QuickJS-NG.txt (QuickJS-NG v0.18.0 MIT, verbatim)

@@ -50,6 +50,16 @@ ParsedProgress ProgressParser::parseLine(const QString &line, bool isTwitchConte
         {
             result.statusMessage = "🔒  Контент недоступен (видео было удалено с сервера, приватное или доступ только по подписке)";
         }
+        else if (trimmed.contains("No space left on device", Qt::CaseInsensitive) ||
+                 trimmed.contains("Errno 28", Qt::CaseInsensitive) ||
+                 trimmed.contains("ENOSPC", Qt::CaseInsensitive))
+        {
+            result.statusMessage = "❌  Недостаточно свободного места на диске для сохранения файла";
+        }
+        else if (trimmed.contains("Requested format is not available", Qt::CaseInsensitive))
+        {
+            result.statusMessage = "❌  Выбранное качество недоступно для этого видео — выберите качество выше или режим «Макс»";
+        }
         else {
             result.statusMessage = QString("❌  %1").arg(trimmed);
         }

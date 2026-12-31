@@ -2,8 +2,27 @@ yt-dlp — Third-Party License Notice
 ===================================
 
 Component: yt-dlp (yt-dlp.exe)
-Version:   2026.12.12
-License:   The Unlicense (Public Domain)
+Version:   2026.12.12 (pinned SHA-256: 4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6)
+Source License (yt-dlp itself): The Unlicense (Public Domain)
+Bundled Binary Dependencies:
+  The official standalone Windows yt-dlp.exe (PyInstaller bundle) also embeds
+  third-party runtime components and libraries under their own licenses, including
+  GPL-2.0-or-later (mutagen), GPL-3.0-or-later (GNU Readline), GPL-3.0-with-GCC-exception
+  (libstdc++, libgcc), LGPL-3.0-or-later (libidn2, libunistring), LGPL-2.1-or-later
+  (libintl), MPL-2.0 (certifi), PSF-2.0 (Python 3.14), Apache-2.0 (OpenSSL 3, BoringSSL,
+  requests, cryptography, Tornado), MIT / BSD / ISC / Public Domain (curl_cffi, curl,
+  PyCryptodome, websockets, brotli, urllib3, charset-normalizer, idna, cffi, pycparser,
+  Meriyah, Astring, libffi, Expat, SQLite, zlib, bzip2, liblzma, zstd), and Microsoft
+  Visual C++ / UCRT redistributable components.
+  The full verbatim upstream third-party license file extracted directly from the
+  shipped yt-dlp.exe binary is provided in LICENSE-yt-dlp-third-party.txt in this folder.
+
+In-App Engine Updater Notice:
+  When the user triggers the in-app engine update feature ("Обновить движок"),
+  Universal Media Loader downloads a newer official yt-dlp.exe release directly
+  from the upstream yt-dlp GitHub Releases page (https://github.com/yt-dlp/yt-dlp/releases)
+  and verifies it against upstream SHA2-256SUMS.
+
 Project:   https://github.com/yt-dlp/yt-dlp
 Release:   https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12
 

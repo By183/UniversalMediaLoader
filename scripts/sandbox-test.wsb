@@ -3,8 +3,8 @@
   <Networking>Enable</Networking>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>D:\UML_release_v2.0.1</HostFolder>
-      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\UML_release_v2.0.1</SandboxFolder>
+      <HostFolder>C:\Path\To\UniversalMediaLoader-v2.0.2-win64</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\UniversalMediaLoader-v2.0.2-win64</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
   </MappedFolders>

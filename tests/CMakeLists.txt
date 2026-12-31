@@ -15,7 +15,8 @@ add_library(UmlCore STATIC
     ../include/EngineUpdater.h
     ../include/EmbeddedToolsManager.h
 )
-target_link_libraries(UmlCore PUBLIC Qt6::Core Qt6::Network)
+target_link_libraries(UmlCore PUBLIC Qt6::Core Qt6::Gui Qt6::Network)
+target_compile_definitions(UmlCore PUBLIC UML_ALLOW_TEST_OVERRIDES=1)
 
 # Stand-in for yt-dlp.exe used by the offline cleanup test (never touches the network)
 add_executable(FakeYtDlp fake_ytdlp.cpp)
@@ -26,6 +27,72 @@ target_link_libraries(TestCleanupSafety PRIVATE UmlCore)
 add_dependencies(TestCleanupSafety FakeYtDlp)
 add_test(NAME CleanupSafety COMMAND TestCleanupSafety $<TARGET_FILE:FakeYtDlp>)
 set_tests_properties(CleanupSafety PROPERTIES
+    ENVIRONMENT "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+add_executable(TestH1FileSafety test_h1_file_safety.cpp)
+target_link_libraries(TestH1FileSafety PRIVATE UmlCore)
+add_dependencies(TestH1FileSafety FakeYtDlp)
+add_test(NAME H1FileSafety COMMAND TestH1FileSafety $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(H1FileSafety PROPERTIES
+    ENVIRONMENT "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+add_executable(TestH2ProcessLifecycle test_h2_process_lifecycle.cpp)
+target_link_libraries(TestH2ProcessLifecycle PRIVATE UmlCore)
+add_dependencies(TestH2ProcessLifecycle FakeYtDlp)
+add_test(NAME H2ProcessLifecycle COMMAND TestH2ProcessLifecycle $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(H2ProcessLifecycle PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+add_executable(TestH2Ui
+    test_h2_ui.cpp
+    ../src/MainWindow.cpp
+    ../src/SidebarWidget.cpp
+    ../src/ToggleSwitch.cpp
+    ../src/MainPanel.cpp
+    ../include/MainWindow.h
+    ../include/SidebarWidget.h
+    ../include/ToggleSwitch.h
+    ../include/MainPanel.h
+    ../resources/resources.qrc
+)
+target_link_libraries(TestH2Ui PRIVATE UmlCore Qt6::Widgets Qt6::Network)
+add_test(NAME H2Ui COMMAND TestH2Ui)
+set_tests_properties(H2Ui PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+add_executable(TestH3CommandAndCap
+    test_h3_command_and_cap.cpp
+    ../src/MainWindow.cpp
+    ../src/SidebarWidget.cpp
+    ../src/ToggleSwitch.cpp
+    ../src/MainPanel.cpp
+    ../include/MainWindow.h
+    ../include/SidebarWidget.h
+    ../include/ToggleSwitch.h
+    ../include/MainPanel.h
+    ../resources/resources.qrc
+)
+target_link_libraries(TestH3CommandAndCap PRIVATE UmlCore Qt6::Widgets Qt6::Network)
+add_dependencies(TestH3CommandAndCap FakeYtDlp)
+add_test(NAME H3CommandAndCap COMMAND TestH3CommandAndCap $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(H3CommandAndCap PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+)
+
+add_executable(TestH3Trim test_h3_trim.cpp)
+target_link_libraries(TestH3Trim PRIVATE UmlCore)
+add_dependencies(TestH3Trim FakeYtDlp UniversalMediaLoader)
+add_test(NAME H3Trim COMMAND TestH3Trim $<TARGET_FILE:FakeYtDlp>)
+set_tests_properties(H3Trim PROPERTIES
+    ENVIRONMENT "QT_PLUGIN_PATH=$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
 )
 
@@ -175,6 +242,7 @@ if(BUILD_NETWORK_TESTS)
         ${TEST_COMMON_HEADERS}
     )
     target_link_libraries(TestPlaylistCancelSpec PRIVATE Qt6::Widgets Qt6::Network)
+    target_compile_definitions(TestPlaylistCancelSpec PRIVATE UML_ALLOW_TEST_OVERRIDES=1)
 
     add_executable(TestTwitchErrorSpec
         test_twitch_error_spec.cpp
@@ -182,11 +250,17 @@ if(BUILD_NETWORK_TESTS)
         ${TEST_COMMON_HEADERS}
     )
     target_link_libraries(TestTwitchErrorSpec PRIVATE Qt6::Widgets Qt6::Network)
+    target_compile_definitions(TestTwitchErrorSpec PRIVATE UML_ALLOW_TEST_OVERRIDES=1)
 endif()
 
 if(MSVC)
     target_compile_options(FakeYtDlp PRIVATE /utf-8)
     target_compile_options(TestCleanupSafety PRIVATE /utf-8)
+    target_compile_options(TestH1FileSafety PRIVATE /utf-8)
+    target_compile_options(TestH2ProcessLifecycle PRIVATE /utf-8)
+    target_compile_options(TestH2Ui PRIVATE /utf-8)
+    target_compile_options(TestH3CommandAndCap PRIVATE /utf-8)
+    target_compile_options(TestH3Trim PRIVATE /utf-8)
     target_compile_options(TestProgressPassthrough PRIVATE /utf-8)
     target_compile_options(TestProgressMonotonicity PRIVATE /utf-8)
     target_compile_options(TestProgressFixtures PRIVATE /utf-8)

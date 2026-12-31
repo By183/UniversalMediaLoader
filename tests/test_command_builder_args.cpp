@@ -17,8 +17,8 @@
 namespace {
 
 const QString kExpectedHint = QStringLiteral(
-    "Не найден Node.js или Deno: часть видео с YouTube может не скачаться (ошибка 403). "
-    "Установите Node.js с nodejs.org и перезапустите программу.");
+    "Не найден JS-рантайм (проверьте наличие tools\\qjs.exe в папке программы "
+    "или установите Node.js / Deno): часть видео с YouTube может не скачаться (ошибка 403).");
 
 struct ScopedPathEnv {
     QByteArray oldPath;
@@ -348,10 +348,10 @@ void testQualitySelectionArgs(const QString &outDir) {
         {"max",   "bestvideo+bestaudio/best"},
         {"MAX",   "bestvideo+bestaudio/best"},
         {"Макс",  "bestvideo+bestaudio/best"},
-        {"1080p", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"},
-        {"720p",  "bestvideo[height<=720]+bestaudio/best[height<=720]/best"},
-        {"480p",  "bestvideo[height<=480]+bestaudio/best[height<=480]/best"},
-        {"360p",  "bestvideo[height<=360]+bestaudio/best[height<=360]/best"},
+        {"1080p", "bestvideo[aspect_ratio>=1][height<=1080]+bestaudio/bestvideo[aspect_ratio<1][width<=1080]+bestaudio/bestvideo[height<=1080][width<=?1080]+bestaudio/bestvideo[width<=1080][height<=?1080]+bestaudio/best[aspect_ratio>=1][height<=1080]/best[aspect_ratio<1][width<=1080]/best[height<=?1080][width<=?1080]"},
+        {"720p",  "bestvideo[aspect_ratio>=1][height<=720]+bestaudio/bestvideo[aspect_ratio<1][width<=720]+bestaudio/bestvideo[height<=720][width<=?720]+bestaudio/bestvideo[width<=720][height<=?720]+bestaudio/best[aspect_ratio>=1][height<=720]/best[aspect_ratio<1][width<=720]/best[height<=?720][width<=?720]"},
+        {"480p",  "bestvideo[aspect_ratio>=1][height<=480]+bestaudio/bestvideo[aspect_ratio<1][width<=480]+bestaudio/bestvideo[height<=480][width<=?480]+bestaudio/bestvideo[width<=480][height<=?480]+bestaudio/best[aspect_ratio>=1][height<=480]/best[aspect_ratio<1][width<=480]/best[height<=?480][width<=?480]"},
+        {"360p",  "bestvideo[aspect_ratio>=1][height<=360]+bestaudio/bestvideo[aspect_ratio<1][width<=360]+bestaudio/bestvideo[height<=360][width<=?360]+bestaudio/bestvideo[width<=360][height<=?360]+bestaudio/best[aspect_ratio>=1][height<=360]/best[aspect_ratio<1][width<=360]/best[height<=?360][width<=?360]"},
         {"",      "bestvideo+bestaudio/best"},
     };
 
@@ -375,15 +375,14 @@ void testQualitySelectionArgs(const QString &outDir) {
         const QStringList sortTokens = args[sIdx + 1].split(',', Qt::SkipEmptyParts);
         const int resIdx = sortTokens.indexOf(QStringLiteral("res"));
         const int fpsIdx = sortTokens.indexOf(QStringLiteral("fps"));
+        const int protoIdx = sortTokens.indexOf(QStringLiteral("proto"));
+        const int aextIdx = sortTokens.indexOf(QStringLiteral("aext:m4a"));
         const int brIdx = sortTokens.indexOf(QStringLiteral("br"));
-        TEST_ASSERT(resIdx >= 0,
-                    std::string("-S must include 'res' for quality ") + tc.option +
+        TEST_ASSERT(resIdx >= 0 && fpsIdx >= 0 && protoIdx >= 0 && aextIdx >= 0 && brIdx >= 0,
+                    std::string("-S must include res,fps,proto,aext:m4a,br for quality ") + tc.option +
                     ": got " + args[sIdx + 1].toStdString());
-        TEST_ASSERT(fpsIdx >= 0 && resIdx < fpsIdx,
-                    std::string("-S must rank 'res' before 'fps' for quality ") + tc.option +
-                    ": got " + args[sIdx + 1].toStdString());
-        TEST_ASSERT(brIdx >= 0 && fpsIdx < brIdx,
-                    std::string("-S must rank 'fps' before 'br' for quality ") + tc.option +
+        TEST_ASSERT(resIdx < fpsIdx && fpsIdx < protoIdx && protoIdx < aextIdx && aextIdx < brIdx,
+                    std::string("-S must rank res < fps < proto < aext:m4a < br for quality ") + tc.option +
                     ": got " + args[sIdx + 1].toStdString());
     }
 
@@ -475,12 +474,12 @@ void testCropOutputFilenameArgs(const QString &outDir) {
     TEST_ASSERT(nameCropAudio.contains(QStringLiteral("[00-01-00_00-01-30]")),
                 "cropped audio filename must include range suffix: got " + nameCropAudio.toStdString());
 
-    // 4. Explicit custom name must be preserved verbatim (no time-range suffix).
+    // 4. Explicit custom name must preserve name + conditional playlist index (no time-range suffix).
     const QStringList customCrop = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, outDir,
                                                                 QStringLiteral("my_clip"), QStringLiteral("00:05:00"), QStringLiteral("00:05:10"));
     const QString nameCustomCrop = extractFileNamePart(extractOutputArg(customCrop));
-    TEST_ASSERT(nameCustomCrop == QStringLiteral("my_clip.%(ext)s"),
-                "custom filename must be preserved verbatim when cropping: got " + nameCustomCrop.toStdString());
+    TEST_ASSERT(nameCustomCrop == QStringLiteral("my_clip%(playlist_index&_{}|)s.%(ext)s"),
+                "custom filename must preserve name with conditional playlist index when cropping: got " + nameCustomCrop.toStdString());
 }
 
 void testCropPreservesVideoStreamArgs(const QString &outDir) {
@@ -546,8 +545,8 @@ void testCropPreservesVideoStreamArgs(const QString &outDir) {
         QStringLiteral("00:00:05"), QStringLiteral("00:00:15"));
     const int tsIdx = twitchCrop.indexOf(QStringLiteral("-S"));
     TEST_ASSERT(tsIdx >= 0 && tsIdx + 1 < twitchCrop.size() &&
-                twitchCrop[tsIdx + 1] == QStringLiteral("res,fps,proto,br"),
-                "Twitch video crop must use -S res,fps,proto,br");
+                twitchCrop[tsIdx + 1] == QStringLiteral("res,fps,proto,aext:m4a,br"),
+                "Twitch video crop must use -S res,fps,proto,aext:m4a,br");
 
     // 3. MP3 cover art flags remain intact for non-TikTok audio (full and cropped).
     for (bool cropped : {false, true}) {
@@ -602,8 +601,8 @@ void testMaxQualityAndConditionalHeightTemplate(const QString &outDir) {
 
             const int sIdx = args.indexOf(QStringLiteral("-S"));
             TEST_ASSERT(sIdx >= 0 && sIdx + 1 < args.size() &&
-                        args[sIdx + 1] == QStringLiteral("res,fps,proto,br"),
-                        "max quality must use -S res,fps,proto,br");
+                        args[sIdx + 1] == QStringLiteral("res,fps,proto,aext:m4a,br"),
+                        "max quality must use -S res,fps,proto,aext:m4a,br");
 
             const int mIdx = args.indexOf(QStringLiteral("--merge-output-format"));
             TEST_ASSERT(mIdx >= 0 && mIdx + 1 < args.size() &&
@@ -643,7 +642,7 @@ void testMaxQualityAndConditionalHeightTemplate(const QString &outDir) {
                 QStringLiteral("%(title).120s_preview.%(ext)s"),
                 "thumbnail filename template changed unexpectedly");
     TEST_ASSERT(extractFileNamePart(CommandBuilder::buildCommand(url, QStringLiteral("max"), DownloadMode::Video, outDir, QStringLiteral("my_clip"))) ==
-                QStringLiteral("my_clip.%(ext)s"),
+                QStringLiteral("my_clip%(playlist_index&_{}|)s.%(ext)s"),
                 "custom filename template changed unexpectedly");
 }
 
@@ -737,29 +736,22 @@ void testTitleLengthCapForMaxPath(const QString &outDir) {
                     "unbounded %(title)s must not be used: got " + name.toStdString());
     }
 
-    // 2. Explicit custom filename remains untouched by %(title).120s.
+    // 2. Explicit custom filename remains untouched by %(title).120s and includes conditional playlist index.
     const QStringList customArgs = CommandBuilder::buildCommand(
         url, QStringLiteral("max"), DownloadMode::Video, outDir, QStringLiteral("custom_clip"));
-    TEST_ASSERT(extractFileNamePart(customArgs) == QStringLiteral("custom_clip.%(ext)s"),
+    TEST_ASSERT(extractFileNamePart(customArgs) == QStringLiteral("custom_clip%(playlist_index&_{}|)s.%(ext)s"),
                 "custom filename template must stay unchanged");
 }
 
 void testPostprocessorArgsScopedToMerger(const QString &outDir) {
     const QString url = QStringLiteral("https://example.com/watch?v=cropcheck");
 
-    // 1. Cropped Video scopes --postprocessor-args to Merger+ffmpeg so flags do not leak
-    //    into ThumbnailsConvertor or EmbedThumbnail.
+    // 1. Cropped Video must NOT pass dead Merger+ffmpeg or unscoped ffmpeg: --postprocessor-args (F-07a).
     const QStringList croppedVideoArgs = CommandBuilder::buildCommand(
         url, QStringLiteral("1080p"), DownloadMode::Video, outDir, QString(),
         QStringLiteral("00:00:10"), QStringLiteral("00:00:20"));
-    const int ppaIdx = croppedVideoArgs.indexOf(QStringLiteral("--postprocessor-args"));
-    TEST_ASSERT(ppaIdx >= 0 && ppaIdx + 1 < croppedVideoArgs.size(),
-                "cropped video must include --postprocessor-args");
-    const QString ppaVal = croppedVideoArgs[ppaIdx + 1];
-    TEST_ASSERT(ppaVal == QStringLiteral("Merger+ffmpeg:-avoid_negative_ts make_zero -fflags +genpts -async 1 -fps_mode cfr"),
-                "cropped video --postprocessor-args must be scoped to Merger+ffmpeg: got " + ppaVal.toStdString());
-    TEST_ASSERT(!ppaVal.startsWith(QStringLiteral("ffmpeg:")),
-                "unscoped ffmpeg: postprocessor-args must not be used: got " + ppaVal.toStdString());
+    TEST_ASSERT(!croppedVideoArgs.contains(QStringLiteral("--postprocessor-args")),
+                "cropped video must not pass dead Merger+ffmpeg --postprocessor-args");
 
     // 2. Non-cropped Video, cropped Audio, and Thumbnail must not pass video --postprocessor-args.
     const QStringList fullVideoArgs = CommandBuilder::buildCommand(
@@ -777,6 +769,212 @@ void testPostprocessorArgsScopedToMerger(const QString &outDir) {
         url, QStringLiteral("max"), DownloadMode::Thumbnail, outDir);
     TEST_ASSERT(!thumbArgs.contains(QStringLiteral("--postprocessor-args")),
                 "thumbnail mode must not pass --postprocessor-args");
+}
+
+void testTimestampValidationAndDiskSpaceGuard() {
+    double sec = -1.0;
+    QString formatted;
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("5"), sec, &formatted) &&
+                sec == 300.0 && formatted == QStringLiteral("00:05:00"),
+                "minutes '5' must parse to 300s / 00:05:00");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("1.5"), sec, &formatted) &&
+                sec == 90.0 && formatted == QStringLiteral("00:01:30"),
+                "fractional minutes '1.5' must parse to 90s / 00:01:30");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("1,5"), sec, &formatted) &&
+                sec == 90.0 && formatted == QStringLiteral("00:01:30"),
+                "fractional minutes with comma '1,5' must parse to 90s / 00:01:30");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("0,5"), sec, &formatted) &&
+                sec == 30.0 && formatted == QStringLiteral("00:00:30"),
+                "fractional minutes with comma '0,5' must parse to 30s / 00:00:30");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("90,5"), sec, &formatted) &&
+                sec == 5430.0 && formatted == QStringLiteral("01:30:30"),
+                "fractional minutes with comma '90,5' must parse to 5430s / 01:30:30");
+    TEST_ASSERT(CommandBuilder::formatTimestamp(QStringLiteral("1,5")) == QStringLiteral("00:01:30"),
+                "formatTimestamp('1,5') must return 00:01:30");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("00:10"), sec, &formatted) &&
+                sec == 10.0 && formatted == QStringLiteral("00:10"),
+                "MM:SS '00:10' must parse to 10s / 00:10");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("01:02:03.5"), sec, &formatted) &&
+                sec == 3723.5 && formatted == QStringLiteral("01:02:03.5"),
+                "HH:MM:SS.ms '01:02:03.5' must parse to 3723.5s / 01:02:03.5");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("60:00"), sec, &formatted) &&
+                sec == 3600.0 && formatted == QStringLiteral("01:00:00"),
+                "MM:SS '60:00' must parse to 3600s / 01:00:00");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("90:00"), sec, &formatted) &&
+                sec == 5400.0 && formatted == QStringLiteral("01:30:00"),
+                "MM:SS '90:00' must parse to 5400s / 01:30:00");
+    TEST_ASSERT(CommandBuilder::parseTimestampToSeconds(QStringLiteral("125:5.25"), sec, &formatted) &&
+                sec == 7505.25 && formatted == QStringLiteral("02:05:05.25"),
+                "MM:SS '125:5.25' must parse to 7505.25s / 02:05:05.25");
+
+    for (const QString &bad : {QStringLiteral("5m"), QStringLiteral("abc"), QStringLiteral("00:99"),
+                               QStringLiteral("90:60"), QStringLiteral("10081:00"),
+                               QStringLiteral("1:60:00"), QStringLiteral("-5"), QStringLiteral("1:2:3:4"),
+                               QStringLiteral("1,,5"), QStringLiteral("1,2,3"), QStringLiteral("1,5.2"),
+                               QStringLiteral(",5"), QStringLiteral("1,")}) {
+        TEST_ASSERT(!CommandBuilder::parseTimestampToSeconds(bad, sec),
+                    "invalid timestamp must be rejected: " + bad.toStdString());
+        TEST_ASSERT(CommandBuilder::formatTimestamp(bad).isEmpty(),
+                    "formatTimestamp must return empty for invalid input: " + bad.toStdString());
+    }
+
+    QString err;
+    TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("00:01"), QStringLiteral("00:04"), &err) &&
+                err.isEmpty(), "valid range 00:01..00:04 must pass");
+    TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("1,5"), QStringLiteral("3,5"), &err) &&
+                err.isEmpty(), "valid comma-decimal range 1,5..3,5 must pass");
+    TEST_ASSERT(CommandBuilder::computeJobKey(QStringLiteral("https://example.com/v"), QStringLiteral("1080p"), DownloadMode::Video, QString(), QStringLiteral("1,5"), QStringLiteral("3,5")) ==
+                CommandBuilder::computeJobKey(QStringLiteral("https://example.com/v"), QStringLiteral("1080p"), DownloadMode::Video, QString(), QStringLiteral("1.5"), QStringLiteral("3.5")),
+                "jobKey for comma-decimal '1,5'..'3,5' must match '1.5'..'3.5'");
+    TEST_ASSERT(CommandBuilder::validateCropTimestamps(QStringLiteral("90:00"), QStringLiteral("95:30"), &err) &&
+                err.isEmpty(), "valid MM:SS >= 60 range 90:00..95:30 must pass");
+    TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("90:00"), QStringLiteral("01:20:00"), &err) &&
+                !err.isEmpty(), "reversed mixed range 90:00..01:20:00 must fail");
+    TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("00:04"), QStringLiteral("00:01"), &err) &&
+                !err.isEmpty(), "reversed range 00:04..00:01 must fail");
+    TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("00:05"), QStringLiteral("00:05"), &err) &&
+                !err.isEmpty(), "equal range 00:05..00:05 must fail");
+    TEST_ASSERT(!CommandBuilder::validateCropTimestamps(QStringLiteral("5m"), QString(), &err) &&
+                !err.isEmpty(), "invalid start '5m' must fail");
+
+    // Disk space guard (F-09): negative bytesAvailable (unknown on network/virtual FS) must NOT block.
+    TEST_ASSERT(CommandBuilder::hasEnoughDiskSpace(-1), "bytesAvailable < 0 must not block");
+    TEST_ASSERT(!CommandBuilder::hasEnoughDiskSpace(0), "0 bytes available must block");
+    TEST_ASSERT(!CommandBuilder::hasEnoughDiskSpace(10LL * 1024 * 1024), "10 MiB available must block");
+    TEST_ASSERT(CommandBuilder::hasEnoughDiskSpace(CommandBuilder::kMinFreeDiskBytes),
+                "kMinFreeDiskBytes available must pass");
+}
+
+void testH1SafetyCommandArgs(const QString &outDir) {
+    auto extractFileNamePart = [](const QStringList &args) -> QString {
+        const int idx = args.indexOf(QStringLiteral("-o"));
+        TEST_ASSERT(idx >= 0 && idx + 1 < args.size(), "-o argument missing");
+        const QString fullTemplate = args[idx + 1];
+        const int sep = qMax(fullTemplate.lastIndexOf('\\'), fullTemplate.lastIndexOf('/'));
+        return (sep >= 0) ? fullTemplate.mid(sep + 1) : fullTemplate;
+    };
+
+    const QString url = QStringLiteral("https://example.com/watch?v=h1check");
+
+    // 1. --ignore-config and --no-overwrites present across all 3 modes
+    for (DownloadMode mode : {DownloadMode::Video, DownloadMode::Audio, DownloadMode::Thumbnail}) {
+        const QStringList args = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), mode, outDir);
+        TEST_ASSERT(args.contains(QStringLiteral("--ignore-config")), "--ignore-config missing");
+        TEST_ASSERT(args.contains(QStringLiteral("--no-overwrites")), "--no-overwrites missing");
+    }
+
+    // 2. Literal '%' in custom name must be escaped as '%%' (never expanded as template)
+    TEST_ASSERT(CommandBuilder::escapeOutputTemplateLiteral(QStringLiteral("100% %(title)s %s")) ==
+                QStringLiteral("100%% %%(title)s %%s"),
+                "escapeOutputTemplateLiteral mismatch");
+    const QStringList pctVid = CommandBuilder::buildCommand(
+        url, QStringLiteral("1080p"), DownloadMode::Video, outDir, QStringLiteral("100% hit %(title)s"));
+    TEST_ASSERT(extractFileNamePart(pctVid) ==
+                QStringLiteral("100%% hit %%(title)s%(playlist_index&_{}|)s.%(ext)s"),
+                "unexpected escaped custom video template: " + extractFileNamePart(pctVid).toStdString());
+    const QStringList pctPrev = CommandBuilder::buildCommand(
+        url, QStringLiteral("1080p"), DownloadMode::Thumbnail, outDir, QStringLiteral("50% %(id)s"));
+    TEST_ASSERT(extractFileNamePart(pctPrev) ==
+                QStringLiteral("50%% %%(id)s%(playlist_index&_{}|)s_preview.%(ext)s"),
+                "unexpected escaped custom preview template: " + extractFileNamePart(pctPrev).toStdString());
+
+    // 3. Dynamic MAX_PATH stem budget shrinks cleanly for deep non-existent outputDir paths
+    const QString deepNonExistentDir = QStringLiteral("Z:\\") + QString(170, QLatin1Char('d'));
+    const QStringList deepAuto = CommandBuilder::buildCommand(url, QStringLiteral("1080p"), DownloadMode::Video, deepNonExistentDir);
+    const QString deepName = extractFileNamePart(deepAuto);
+    TEST_ASSERT(!deepName.startsWith(QStringLiteral("%(title).120s")),
+                "deep outputDir must shrink %(title).Ns below 120: got " + deepName.toStdString());
+    const int deepCap = CommandBuilder::computeMaxStemLength(deepNonExistentDir, 8, 120);
+    TEST_ASSERT(deepCap >= 8 && deepCap < 60, "unexpected deepCap=" + std::to_string(deepCap));
+    TEST_ASSERT(deepName.startsWith(QStringLiteral("%(title).%1s").arg(deepCap)),
+                "deep auto template must match computeMaxStemLength: got " + deepName.toStdString());
+
+    // 4. computeJobKey determinism & sensitivity to URL, mode, quality, crop range, and custom name
+    const QString kBase = CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00"));
+    const QString kSame = CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral(" clip "), QStringLiteral("1"), QStringLiteral("2"));
+    TEST_ASSERT(kBase.size() == 12 && kBase == kSame, "equivalent job parameters must yield identical 12-hex jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(QStringLiteral("https://example.com/watch?v=other"), QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "URL change must change jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Audio, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "mode change must change jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("720p"), DownloadMode::Video, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "quality change must change jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip"), QStringLiteral("00:01:00"), QStringLiteral("00:03:00")) != kBase, "crop range change must change jobKey");
+    TEST_ASSERT(CommandBuilder::computeJobKey(url, QStringLiteral("1080p"), DownloadMode::Video, QStringLiteral("clip2"), QStringLiteral("00:01:00"), QStringLiteral("00:02:00")) != kBase, "customName change must change jobKey");
+}
+
+void testFfmpegToolsDirPriorityAndLegacyFallback() {
+    struct ScopedToolsDirEnv {
+        QByteArray oldVal;
+        bool hadVal = false;
+        explicit ScopedToolsDirEnv(const QString &newVal) {
+            hadVal = qEnvironmentVariableIsSet("UML_TOOLS_DIR");
+            oldVal = qgetenv("UML_TOOLS_DIR");
+            qputenv("UML_TOOLS_DIR", QFile::encodeName(newVal));
+        }
+        ~ScopedToolsDirEnv() {
+            if (hadVal) qputenv("UML_TOOLS_DIR", oldVal);
+            else qunsetenv("UML_TOOLS_DIR");
+        }
+    };
+
+    QTemporaryDir sandbox;
+    TEST_ASSERT(sandbox.isValid(), "H3-4 ffmpeg priority sandbox");
+    const QString appDir = QDir(sandbox.path()).filePath(QStringLiteral("app"));
+    const QString appToolsDir = QDir(appDir).filePath(QStringLiteral("tools"));
+    const QString appFfmpegDir = QDir(appDir).filePath(QStringLiteral("ffmpeg"));
+    const QString legacyAppDataDir = QDir(sandbox.path()).filePath(QStringLiteral("legacy_appdata_bin"));
+    const QString pathDir = QDir(sandbox.path()).filePath(QStringLiteral("sys_path"));
+    const QString uncreatedAppDataDir = QDir(sandbox.path()).filePath(QStringLiteral("must_not_be_created/bin"));
+
+    TEST_ASSERT(QDir().mkpath(appToolsDir) && QDir().mkpath(appFfmpegDir) &&
+                QDir().mkpath(legacyAppDataDir) && QDir().mkpath(pathDir),
+                "mkpath priority test dirs");
+    for (const QString &d : {appToolsDir, appFfmpegDir, legacyAppDataDir, pathDir}) {
+        createStubExe(d, QStringLiteral("ffmpeg.exe"));
+        createStubExe(d, QStringLiteral("ffprobe.exe"));
+    }
+
+    ScopedAppDirEnv appEnv(appDir);
+    ScopedPathEnv pathEnv(QDir::toNativeSeparators(pathDir));
+
+    // 1. Primary release layout: <appDir>/tools MUST beat legacy %APPDATA% (v2.0.1 upgrade), <appDir>/ffmpeg, and PATH
+    {
+        ScopedToolsDirEnv toolsEnv(legacyAppDataDir);
+        const QString found = CommandBuilder::findFfmpegDir();
+        TEST_ASSERT(QDir::fromNativeSeparators(found).compare(
+                        QDir::fromNativeSeparators(appToolsDir), Qt::CaseInsensitive) == 0,
+                    "expected <appDir>/tools to win over legacy AppData/ffmpeg/PATH, got: " + found.toStdString());
+    }
+
+    // 2. Dev layout fallback: removing <appDir>/tools falls back to <appDir>/ffmpeg before legacy AppData
+    TEST_ASSERT(QDir(appToolsDir).removeRecursively(), "remove appToolsDir");
+    {
+        ScopedToolsDirEnv toolsEnv(legacyAppDataDir);
+        const QString found = CommandBuilder::findFfmpegDir();
+        TEST_ASSERT(QDir::fromNativeSeparators(found).compare(
+                        QDir::fromNativeSeparators(appFfmpegDir), Qt::CaseInsensitive) == 0,
+                    "expected <appDir>/ffmpeg fallback, got: " + found.toStdString());
+    }
+
+    // 3. v2.0.1 upgrade fallback: removing <appDir>/ffmpeg falls back to legacy %APPDATA%/bin (UML_TOOLS_DIR)
+    TEST_ASSERT(QDir(appFfmpegDir).removeRecursively(), "remove appFfmpegDir");
+    {
+        ScopedToolsDirEnv toolsEnv(legacyAppDataDir);
+        const QString found = CommandBuilder::findFfmpegDir();
+        TEST_ASSERT(QDir::fromNativeSeparators(found).compare(
+                        QDir::fromNativeSeparators(legacyAppDataDir), Qt::CaseInsensitive) == 0,
+                    "expected legacy AppData/bin fallback, got: " + found.toStdString());
+    }
+
+    // 4. Read-only lookup: findFfmpegDir() must NEVER create missing %APPDATA%/bin directory via mkpath
+    {
+        QTemporaryDir emptyPath;
+        TEST_ASSERT(emptyPath.isValid(), "emptyPath");
+        ScopedPathEnv emptyPathEnv(QDir::toNativeSeparators(emptyPath.path()));
+        ScopedToolsDirEnv toolsEnv(uncreatedAppDataDir);
+        const QString found = CommandBuilder::findFfmpegDir();
+        TEST_ASSERT(found.isEmpty(), "expected empty findFfmpegDir when tools missing everywhere, got: " + found.toStdString());
+        TEST_ASSERT(!QDir(uncreatedAppDataDir).exists(),
+                    "findFfmpegDir() must be read-only and must NOT create missing AppData/bin directory");
+    }
 }
 
 } // namespace
@@ -799,6 +997,9 @@ int main(int argc, char *argv[]) {
         testHostBasedPlatformDetection(tempDir.path());
         testTitleLengthCapForMaxPath(tempDir.path());
         testPostprocessorArgsScopedToMerger(tempDir.path());
+        testTimestampValidationAndDiskSpaceGuard();
+        testH1SafetyCommandArgs(tempDir.path());
+        testFfmpegToolsDirPriorityAndLegacyFallback();
 
         if (argc >= 2) {
             testFriendlyJsRuntimeHint(QString::fromLocal8Bit(argv[1]));

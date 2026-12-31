@@ -39,6 +39,7 @@ private:
 
     bool m_isDark;
     bool m_isDownloadActive;
+    bool m_closeAfterCancel;
     QString m_lastStatusMessage;
     QWidget *m_centralWidget;
     SidebarWidget *m_sidebar;

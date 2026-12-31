@@ -1,18 +1,32 @@
 Qt 6 — Third-Party License Notice
 =================================
 
-Component: Qt 6 (Qt6Core, Qt6Gui, Qt6Widgets, Qt6Network, Qt6Svg and Qt plugins)
-Version:   6.8.3 (6.8.x LTS)
+Components:
+  - Qt 6 shared libraries: Qt6Core.dll, Qt6Gui.dll, Qt6Widgets.dll, Qt6Network.dll, Qt6Svg.dll
+  - Qt 6 plugins: platforms/qwindows.dll, styles/qmodernwindowsstyle.dll,
+    tls/qcertonlybackend.dll, tls/qschannelbackend.dll,
+    networkinformation/qnetworklistmanager.dll, generic/qtuiotouchplugin.dll,
+    iconengines/qsvgicon.dll
+  - Qt 6 imageformats plugins (including qtimageformats):
+    imageformats/qjpeg.dll, imageformats/qwebp.dll, imageformats/qtiff.dll,
+    imageformats/qgif.dll, imageformats/qico.dll, imageformats/qicns.dll,
+    imageformats/qsvg.dll, imageformats/qtga.dll, imageformats/qwbmp.dll
+  - Software OpenGL rasterizer deployed by windeployqt: opengl32sw.dll (Mesa 3D)
+Version:   6.8.3 (6.8.x LTS, win64_msvc2022_64)
 License:   GNU Lesser General Public License version 3 (LGPL-3.0-only)
 
-Universal Media Loader dynamically links against unmodified Qt 6 shared libraries (DLLs) shipped alongside the application executable.
+Universal Media Loader dynamically links against unmodified Qt 6 shared libraries
+(DLLs) and runtime plugins shipped alongside UniversalMediaLoader.exe.
 
-In accordance with LGPL v3, users are free to replace the Qt DLLs and plugins in the application folder with their own compatible modified builds of Qt 6.8.x.
+In accordance with LGPL-3.0, users are free to replace the Qt DLLs and plugins
+in the application folder with their own compatible modified builds of Qt 6.8.x.
 
-Qt 6.8.3 official source code:
+Qt 6.8.3 official source code (including qtbase, qtsvg, and qtimageformats):
   https://download.qt.io/archive/qt/6.8/6.8.3/single/
   https://code.qt.io/cgit/qt/qt5.git/tree/?h=v6.8.3
 
-LGPL v3 license text and Qt open-source obligations:
-  https://www.gnu.org/licenses/lgpl-3.0.html
-  https://www.qt.io/licensing/open-source-lgpl-obligations
+Full verbatim license texts included in this directory (LGPL-3.0 incorporates GPL-3.0):
+  - LICENSE-Qt-LGPLv3.txt (GNU Lesser General Public License version 3)
+  - LICENSE-FFmpeg-GPLv3.txt (GNU General Public License version 3)
+  - https://www.gnu.org/licenses/lgpl-3.0.html
+  - https://www.qt.io/licensing/open-source-lgpl-obligations

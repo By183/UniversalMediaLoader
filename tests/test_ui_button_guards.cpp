@@ -57,6 +57,29 @@ int maybeRunFakeYtDlpMode(int argc, char *argv[]) {
 
         if (std::strstr(url, "/ok") != nullptr) {
             waitForGate();
+            // Produce one finished file in -P and report it to --print-to-file so ProcessRunner
+            // sees a genuine completed result (exit 0 with 0 results is treated as failure).
+            std::string stageDir;
+            std::string doneFile;
+            for (int i = 1; i < argc; ++i) {
+                if (std::strcmp(argv[i], "-P") == 0 && i + 1 < argc) {
+                    stageDir = argv[++i];
+                } else if (std::strcmp(argv[i], "--print-to-file") == 0 && i + 2 < argc) {
+                    ++i;
+                    doneFile = argv[++i];
+                }
+            }
+            if (!stageDir.empty() && !doneFile.empty()) {
+                const std::string outFile = stageDir + "\\ok_dummy.mp4";
+                if (FILE *fp = std::fopen(outFile.c_str(), "wb")) {
+                    std::fwrite("ok", 1, 2, fp);
+                    std::fclose(fp);
+                }
+                if (FILE *df = std::fopen(doneFile.c_str(), "ab")) {
+                    std::fprintf(df, "%s\n", outFile.c_str());
+                    std::fclose(df);
+                }
+            }
             return 0;
         }
         if (std::strstr(url, "/fail") != nullptr) {

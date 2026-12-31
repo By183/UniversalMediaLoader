@@ -25,6 +25,7 @@ public:
     void setSelectedQuality(const QString &quality);
     QString timeStartText() const;
     QString timeEndText() const;
+    bool isCropChecked() const { return m_cropCheckBox && m_cropCheckBox->isChecked(); }
     void setCropTime(const QString &start, const QString &end);
 
     void setStatus(const QString &status);
@@ -33,9 +34,12 @@ public:
     void clearLog();
     void setGuiDownloadingState(bool downloading);
     void setUpdatingEngineState(bool updating);
+    void setCancellingState(bool cancelling);
     void setPausedState(bool isPaused);
     void parseAndSetTimestampFromUrl(const QString &url);
 
+    QPushButton* pasteButton() const { return m_pasteBtn; }
+    QPushButton* resetCropButton() const { return m_resetCropBtn; }
     QPushButton* downloadButton() const { return m_downloadBtn; }
     QPushButton* audioOnlyButton() const { return m_audioOnlyBtn; }
     QPushButton* thumbnailButton() const { return m_thumbnailBtn; }
@@ -51,6 +55,7 @@ signals:
 
 private slots:
     void onPasteClicked();
+    void onResetCropClicked();
     void onCropToggled(bool checked);
 
 private:
@@ -65,6 +70,7 @@ private:
     QWidget *m_cropContainer;
     QLineEdit *m_timeStartInput;
     QLineEdit *m_timeEndInput;
+    QPushButton *m_resetCropBtn;
     QPushButton *m_audioOnlyBtn;
     QPushButton *m_downloadBtn;
     QPushButton *m_pauseBtn;
@@ -74,6 +80,10 @@ private:
     QPlainTextEdit *m_logEdit;
     bool m_isDownloading;
     bool m_isUpdatingEngine;
+    bool m_isCancelling;
+    QString m_autoFilledStart;
+    bool m_startIsAutoFilled;
+    bool m_isSettingAutoStart;
 };
 
 #endif // MAINPANEL_H

@@ -18,14 +18,17 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QStorageInfo>
+#include <QTimer>
 #include "CommandBuilder.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), m_isDark(true), m_isDownloadActive(false),
+      m_closeAfterCancel(false),
       m_runner(new ProcessRunner(this)),
       m_updater(new EngineUpdater(this))
 {
-    setWindowTitle("Universal Media Loader by Timur");
+    setWindowTitle("Universal Media Loader");
     resize(1050, 620);
     setMinimumSize(950, 580);
     setWindowIcon(QIcon(":/icon.ico"));
@@ -70,7 +73,16 @@ MainWindow::MainWindow(QWidget *parent)
         m_mainPanel->setUpdatingEngineState(false);
         m_mainPanel->setStatus(message);
         m_mainPanel->appendLog(message);
+        if (m_closeAfterCancel && (!m_runner || (!m_runner->isRunning() && !m_runner->isPaused()))) {
+            m_closeAfterCancel = false;
+            QTimer::singleShot(0, this, &QWidget::close);
+        }
     });
+
+    m_updater->setDownloadActiveChecker([this]() {
+        return m_isDownloadActive || (m_runner && (m_runner->isRunning() || m_runner->isPaused()));
+    });
+    EngineUpdater::recoverFromBackupIfNeeded(QCoreApplication::applicationDirPath());
 
     loadConfig();
     m_sidebar->setThemeChecked(m_isDark);
@@ -78,8 +90,21 @@ MainWindow::MainWindow(QWidget *parent)
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    if (m_runner && m_runner->isRunning()) {
-        m_runner->cancel();
+    if (m_runner && (m_runner->isRunning() || m_runner->isPaused())) {
+        m_closeAfterCancel = true;
+        if (!m_runner->isCancelling()) {
+            onCancelRequested();
+        }
+        event->ignore();
+        return;
+    }
+    if (m_updater && m_updater->isUpdating()) {
+        m_closeAfterCancel = true;
+        if (!m_updater->isCancelling()) {
+            m_updater->cancelUpdate();
+        }
+        event->ignore();
+        return;
     }
     QMainWindow::closeEvent(event);
 }
@@ -123,13 +148,34 @@ void MainWindow::saveConfig() {
         return;
     }
 
+    auto logSaveFailure = [&]() {
+        if (m_mainPanel) {
+            m_mainPanel->appendLog(
+                QStringLiteral("⚠  Не удалось сохранить настройки: %1")
+                    .arg(QDir::toNativeSeparators(finalPath)));
+        }
+    };
+
     const QFileInfo fi(finalPath);
     QDir parentDir = fi.dir();
     if (!parentDir.exists() && !parentDir.mkpath(QStringLiteral("."))) {
+        logSaveFailure();
         return;
     }
 
     QJsonObject obj;
+    {
+        QFile existing(finalPath);
+        if (existing.open(QFile::ReadOnly)) {
+            QJsonParseError parseErr;
+            const QJsonDocument existingDoc = QJsonDocument::fromJson(existing.readAll(), &parseErr);
+            existing.close();
+            if (parseErr.error == QJsonParseError::NoError && existingDoc.isObject()) {
+                obj = existingDoc.object();
+            }
+        }
+    }
+
     obj[QStringLiteral("output_dir")] = m_sidebar ? m_sidebar->savePath() : QString();
     obj[QStringLiteral("is_dark")] = m_isDark;
     obj[QStringLiteral("quality")] = m_mainPanel ? m_mainPanel->selectedQuality() : QStringLiteral("1080p");
@@ -138,16 +184,19 @@ void MainWindow::saveConfig() {
     QSaveFile saveFile(finalPath);
     if (!saveFile.open(QIODevice::WriteOnly)) {
         saveFile.cancelWriting();
+        logSaveFailure();
         return;
     }
 
     const qint64 written = saveFile.write(payload);
     if (written != payload.size()) {
         saveFile.cancelWriting();
+        logSaveFailure();
         return;
     }
 
     if (!saveFile.commit()) {
+        logSaveFailure();
         return;
     }
 }
@@ -222,6 +271,20 @@ void MainWindow::onStartDownload(DownloadMode mode) {
     QString timeEnd = m_mainPanel->timeEndText();
     QString outputDir = m_sidebar->savePath();
 
+    if (mode != DownloadMode::Thumbnail && m_mainPanel->isCropChecked()) {
+        QString cropErr;
+        if (timeStart.isEmpty() && timeEnd.isEmpty()) {
+            cropErr = QStringLiteral("⚠  Укажите время «От» или «До» для обрезки (либо отключите «Обрезку по времени»)");
+        } else {
+            CommandBuilder::validateCropTimestamps(timeStart, timeEnd, &cropErr);
+        }
+        if (!cropErr.isEmpty()) {
+            m_mainPanel->setStatus(cropErr);
+            m_mainPanel->appendLog(cropErr);
+            return;
+        }
+    }
+
     if (outputDir.isEmpty()) {
         outputDir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     }
@@ -233,7 +296,20 @@ void MainWindow::onStartDownload(DownloadMode mode) {
         return;
     }
 
+    const QStorageInfo storage(targetDir);
+    if (storage.isValid() && storage.isReady()) {
+        const qint64 avail = storage.bytesAvailable();
+        if (!CommandBuilder::hasEnoughDiskSpace(avail)) {
+            const QString msg = QStringLiteral("❌  Недостаточно свободного места на диске (%1 МБ доступно) — освободите место или выберите другой диск")
+                                    .arg(avail / (1024 * 1024));
+            m_mainPanel->setStatus(msg);
+            m_mainPanel->appendLog(msg);
+            return;
+        }
+    }
+
     QStringList args = CommandBuilder::buildCommand(url, quality, mode, outputDir, customName, timeStart, timeEnd);
+    const QString jobKey = CommandBuilder::computeJobKey(url, quality, mode, customName, timeStart, timeEnd);
 
     m_isDownloadActive = true;
     m_mainPanel->setGuiDownloadingState(true);
@@ -250,8 +326,11 @@ void MainWindow::onStartDownload(DownloadMode mode) {
                                    .arg(timeEnd.isEmpty() ? "конец" : timeEnd));
     }
     m_mainPanel->appendLog(QString("📂  Папка: %1").arg(outputDir));
+    if (mode != DownloadMode::Thumbnail && CommandBuilder::findFfmpegDir().isEmpty()) {
+        m_mainPanel->appendLog(QStringLiteral("⚠  Не найден ffmpeg.exe (проверьте папку tools рядом с программой) — объединение потоков, MP3 и обрезка требуют FFmpeg"));
+    }
 
-    m_runner->startDownload(args, outputDir);
+    m_runner->startDownload(args, outputDir, jobKey);
 
     // If QProcess failed to start (e.g. yt-dlp.exe missing), QProcess::finished will not fire;
     // re-enable buttons immediately so the UI can never stay stuck disabled.
@@ -265,20 +344,34 @@ void MainWindow::onStartDownload(DownloadMode mode) {
 }
 
 void MainWindow::onPauseRequested() {
-    if (!m_runner->isRunning()) return;
+    if (m_runner->isCancelling() || !m_runner->isRunning()) return;
     if (m_runner->isPaused()) {
-        m_runner->resume();
-        m_mainPanel->appendLog("▶  Загрузка возобновлена пользователем");
+        if (m_runner->resume()) {
+            m_mainPanel->appendLog("▶  Загрузка возобновлена пользователем");
+        }
     } else {
-        m_runner->pause();
-        m_mainPanel->appendLog("⏸  Загрузка приостановлена пользователем");
+        if (m_runner->pause()) {
+            m_mainPanel->appendLog("⏸  Загрузка приостановлена пользователем");
+        }
     }
 }
 
 void MainWindow::onCancelRequested() {
+    if (m_updater && m_updater->isUpdating()) {
+        if (!m_updater->isCancelling()) {
+            m_mainPanel->appendLog("✕  Отмена обновления движка пользователем...");
+            m_updater->cancelUpdate();
+        }
+        return;
+    }
+    if (m_runner->isCancelling()) return;
     if (m_runner->isRunning() || m_runner->isPaused()) {
         m_mainPanel->appendLog("✕  Отмена загрузки пользователем...");
         m_runner->cancel();
+        if (m_runner->isCancelling()) {
+            m_mainPanel->setCancellingState(true);
+            m_mainPanel->setStatus("⏳  Отмена загрузки...");
+        }
     }
 }
 
@@ -287,6 +380,7 @@ void MainWindow::onPauseStateChanged(bool isPaused) {
 }
 
 void MainWindow::onProgressUpdated(const ParsedProgress &progress) {
+    if (m_runner->isCancelling()) return;
     if (progress.isIndeterminate) {
         m_mainPanel->setProgress(0, true);
     } else if (progress.hasPercentage) {
@@ -299,7 +393,7 @@ void MainWindow::onProgressUpdated(const ParsedProgress &progress) {
 }
 
 void MainWindow::onLogEmitted(const QString &rawLine) {
-    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[Thumbnails]", "Не найден Node.js или Deno"};
+    static QStringList keywords = {"[download]", "[Merger]", "ExtractAudio", "ERROR", "WARNING", "has already been downloaded", "[Fixup", "--download-sections", "[youtube:tab]", "Downloading video", "Downloading item", "[ThumbnailsConvertor]", "[EmbedThumbnail]", "Не найден JS-рантайм", "Не найден Node.js или Deno", "❌", "⚠"};
     bool important = false;
     for (const QString &kw : keywords) {
         if (rawLine.contains(kw)) {
@@ -312,6 +406,11 @@ void MainWindow::onLogEmitted(const QString &rawLine) {
         if (rawLine.contains("ERROR", Qt::CaseInsensitive) && (rawLine.contains("410", Qt::CaseInsensitive) || rawLine.contains("Gone", Qt::CaseInsensitive))) {
             m_mainPanel->appendLog("  ▸ 🔒  Контент недоступен: Видео было удалено с сервера (HTTP Error 410: Gone)");
         }
+        if (rawLine.contains("ffmpeg not found", Qt::CaseInsensitive) ||
+            rawLine.contains("ffmpeg is not installed", Qt::CaseInsensitive) ||
+            rawLine.contains("ffprobe and ffmpeg not found", Qt::CaseInsensitive)) {
+            m_mainPanel->appendLog(QStringLiteral("  ▸ ❌  Не найден FFmpeg — убедитесь, что папка tools (ffmpeg.exe и ffprobe.exe) распакована рядом с программой."));
+        }
     }
 }
 
@@ -322,12 +421,30 @@ void MainWindow::onProcessFinished(bool success, int exitCode) {
     m_sidebar->setDownloadActiveState(false);
     if (exitCode == -1) {
         m_mainPanel->setProgress(0, false);
-        m_mainPanel->setStatus("✕  Загрузка отменена");
-        m_mainPanel->appendLog("✕  Загрузка отменена. Временные файлы удалены.");
+        const QString verifyWarn = m_runner ? m_runner->lastVerificationWarning() : QString();
+        if (m_runner->lastCancelCleanupOk()) {
+            if (!verifyWarn.isEmpty()) {
+                m_mainPanel->setStatus(verifyWarn);
+            } else {
+                m_mainPanel->setStatus("✕  Загрузка отменена");
+            }
+            m_mainPanel->appendLog("✕  Загрузка отменена. Временные файлы удалены.");
+        } else {
+            m_mainPanel->setStatus("⚠  Загрузка отменена — часть временных файлов не удалось удалить");
+            m_mainPanel->appendLog(
+                QStringLiteral("⚠  Загрузка отменена, но часть временных файлов не удалось удалить: %1")
+                    .arg(QDir::toNativeSeparators(m_runner->keptStagingDir())));
+        }
     } else if (success) {
         m_mainPanel->setProgress(100, false);
-        m_mainPanel->setStatus("✅  Загрузка завершена!");
-        m_mainPanel->appendLog("✅  Загрузка завершена успешно!");
+        const QString verifyWarn = m_runner ? m_runner->lastVerificationWarning() : QString();
+        if (!verifyWarn.isEmpty()) {
+            m_mainPanel->setStatus(verifyWarn);
+            m_mainPanel->appendLog("⚠  Загрузка завершена с предупреждением — файл сохранён.");
+        } else {
+            m_mainPanel->setStatus("✅  Загрузка завершена!");
+            m_mainPanel->appendLog("✅  Загрузка завершена успешно!");
+        }
     } else {
         m_mainPanel->setProgress(0, false);
         if (!m_lastStatusMessage.isEmpty() && (m_lastStatusMessage.startsWith("🔒") || m_lastStatusMessage.startsWith("🔄") || m_lastStatusMessage.startsWith("❌") || m_lastStatusMessage.startsWith("⚠"))) {
@@ -336,6 +453,11 @@ void MainWindow::onProcessFinished(bool success, int exitCode) {
             m_mainPanel->setStatus("❌  Ошибка загрузки — подробности в логе ниже");
         }
         m_mainPanel->appendLog(QString("❌  Процесс завершился с ошибкой (код выхода %1)").arg(exitCode));
+    }
+
+    if (m_closeAfterCancel) {
+        m_closeAfterCancel = false;
+        QTimer::singleShot(0, this, &QWidget::close);
     }
 }
 

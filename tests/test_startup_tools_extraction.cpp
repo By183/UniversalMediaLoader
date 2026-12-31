@@ -16,18 +16,25 @@ namespace {
 struct ScopedToolsEnv {
     QByteArray oldToolsDir;
     bool hadToolsDir = false;
+    QByteArray oldAppDir;
+    bool hadAppDir = false;
     QByteArray oldPath;
     QByteArray oldPathExt;
     bool hadPathExt = false;
 
-    ScopedToolsEnv(const QString &toolsDir, const QString &pathOverride) {
+    ScopedToolsEnv(const QString &toolsDir, const QString &pathOverride, const QString &appDirOverride = QString()) {
         hadToolsDir = qEnvironmentVariableIsSet("UML_TOOLS_DIR");
         oldToolsDir = qgetenv("UML_TOOLS_DIR");
+        hadAppDir = qEnvironmentVariableIsSet("UML_APP_DIR");
+        oldAppDir = qgetenv("UML_APP_DIR");
         oldPath = qgetenv("PATH");
         hadPathExt = qEnvironmentVariableIsSet("PATHEXT");
         oldPathExt = qgetenv("PATHEXT");
 
         qputenv("UML_TOOLS_DIR", QFile::encodeName(toolsDir));
+        if (!appDirOverride.isEmpty()) {
+            qputenv("UML_APP_DIR", QFile::encodeName(appDirOverride));
+        }
         qputenv("PATH", QFile::encodeName(pathOverride));
         qputenv("PATHEXT", QByteArray(".COM;.EXE;.BAT;.CMD"));
     }
@@ -37,6 +44,11 @@ struct ScopedToolsEnv {
             qputenv("UML_TOOLS_DIR", oldToolsDir);
         } else {
             qunsetenv("UML_TOOLS_DIR");
+        }
+        if (hadAppDir) {
+            qputenv("UML_APP_DIR", oldAppDir);
+        } else {
+            qunsetenv("UML_APP_DIR");
         }
         qputenv("PATH", oldPath);
         if (hadPathExt) {
@@ -53,6 +65,24 @@ void createDummyFile(const QString &path, const QByteArray &bytes) {
                 "cannot write file: " + path.toStdString());
     TEST_ASSERT(f.write(bytes) == bytes.size(), "short write: " + path.toStdString());
     f.close();
+}
+
+QByteArray buildMinimalValidPe() {
+    QByteArray pe(512, '\0');
+    pe[0] = 'M';
+    pe[1] = 'Z';
+    pe[0x3C] = static_cast<char>(0x80); // e_lfanew = 0x80
+    pe[0x80] = 'P';
+    pe[0x81] = 'E';
+    pe[0x82] = '\0';
+    pe[0x83] = '\0';
+    pe[0x86] = 1;                        // NumberOfSections = 1
+    pe[0x94] = static_cast<char>(0xF0);  // SizeOfOptionalHeader = 0xF0
+    // Section 0 at 0x80 + 24 + 0xF0 = 0x188: SizeOfRawData = 0x50 (80), PointerToRawData = 0x1B0 (432)
+    pe[0x198] = static_cast<char>(0x50);
+    pe[0x19C] = static_cast<char>(0xB0);
+    pe[0x19D] = static_cast<char>(0x01);
+    return pe;
 }
 
 void testWritableExtractionProducesNoWarning() {
@@ -80,6 +110,44 @@ void testWritableExtractionProducesNoWarning() {
     // Re-running when files already exist with matching size must stay clean and silent
     const StartupToolsCheckResult r2 = EmbeddedToolsManager::ensureToolsAvailable(true);
     TEST_ASSERT(r2.ok && r2.warningMessage.isEmpty(), "second startup extraction check must be silent");
+
+    // Corrupted (128-byte MZ) or outdated (different-size valid PE) ffmpeg.exe / ffprobe.exe
+    // MUST be repaired/updated by embedded extraction (previous behavior restored for non-yt-dlp tools).
+    QByteArray corruptMz(128, 'C');
+    corruptMz[0] = 'M';
+    corruptMz[1] = 'Z';
+    const QByteArray outdatedValidPe = buildMinimalValidPe();
+    const QString ffmpegPath = QDir(targetDir).filePath(QStringLiteral("ffmpeg.exe"));
+    const QString ffprobePath = QDir(targetDir).filePath(QStringLiteral("ffprobe.exe"));
+    createDummyFile(ffmpegPath, corruptMz);
+    createDummyFile(ffprobePath, outdatedValidPe);
+
+    const StartupToolsCheckResult r3 = EmbeddedToolsManager::ensureToolsAvailable(true);
+    TEST_ASSERT(r3.ok && r3.warningMessage.isEmpty(), "repair/update of ffmpeg/ffprobe must succeed silently");
+    TEST_ASSERT(QFileInfo(ffmpegPath).size() == 16,
+                "corrupted MZ ffmpeg.exe must be repaired back to embedded resource size");
+    TEST_ASSERT(QFileInfo(ffprobePath).size() == 16,
+                "outdated PE ffprobe.exe must be updated to embedded resource size");
+
+    // Only yt-dlp.exe is user-updatable: preserve a structurally valid PE yt-dlp.exe,
+    // but do NOT preserve a truncated yt-dlp.exe.
+    const QString ytDlpPath = QDir(targetDir).filePath(QStringLiteral("yt-dlp.exe"));
+    createDummyFile(ytDlpPath, outdatedValidPe);
+    TEST_ASSERT(EmbeddedToolsManager::extractResourceIfMissing(101, ytDlpPath),
+                "extractResourceIfMissing on valid yt-dlp.exe must succeed");
+    {
+        QFile checkYt(ytDlpPath);
+        TEST_ASSERT(checkYt.open(QIODevice::ReadOnly), "open valid yt-dlp.exe");
+        TEST_ASSERT(checkYt.readAll() == outdatedValidPe,
+                    "structurally valid user-updated yt-dlp.exe must be preserved");
+    }
+
+    const QByteArray truncatedPe = outdatedValidPe.left(300);
+    createDummyFile(ytDlpPath, truncatedPe);
+    TEST_ASSERT(EmbeddedToolsManager::extractResourceIfMissing(101, ytDlpPath),
+                "extractResourceIfMissing on truncated yt-dlp.exe must succeed");
+    TEST_ASSERT(QFileInfo(ytDlpPath).size() == 16,
+                "truncated yt-dlp.exe must NOT be preserved forever");
 }
 
 void testBlockedPathTriggersActionableWarning() {
@@ -149,21 +217,46 @@ void testNoEmbedBuildBehavior() {
                     "no-embed build must NOT warn when ffmpeg/ffprobe are on PATH");
     }
 
-    // 3b. No-embed build (allowEmbedded=false) with NO ffmpeg/ffprobe anywhere -> clear Russian warning
+    // 3b. No-embed build (allowEmbedded=false) with NO ffmpeg/ffprobe anywhere -> clear Russian warning naming <appDir>\tools
     {
         QTemporaryDir toolsDir;
+        QTemporaryDir appDir;
         QTemporaryDir emptyPathDir;
-        TEST_ASSERT(toolsDir.isValid() && emptyPathDir.isValid(), "temp dirs 3b");
+        TEST_ASSERT(toolsDir.isValid() && appDir.isValid() && emptyPathDir.isValid(), "temp dirs 3b");
 
-        ScopedToolsEnv env(toolsDir.path(), QDir::toNativeSeparators(emptyPathDir.path()));
+        ScopedToolsEnv env(toolsDir.path(), QDir::toNativeSeparators(emptyPathDir.path()), appDir.path());
 
         const StartupToolsCheckResult r = EmbeddedToolsManager::ensureToolsAvailable(false);
         TEST_ASSERT(!r.ok && !r.hadEmbeddedResources && !r.extractionFailed && !r.toolsFound,
                     "no-embed build without any ffmpeg/ffprobe must report missing tools");
         TEST_ASSERT(!r.warningTitle.isEmpty() && !r.warningMessage.isEmpty(),
                     "missing tools in no-embed build must produce a clear Russian warning");
-        TEST_ASSERT(r.warningMessage.contains(QDir::toNativeSeparators(toolsDir.path())),
-                    "missing tools warning must name the expected folder");
+        const QString expectedAppTools = QDir::toNativeSeparators(QDir(appDir.path()).filePath(QStringLiteral("tools")));
+        TEST_ASSERT(r.warningMessage.contains(expectedAppTools),
+                    "missing tools warning must name expected <appDir>\\tools folder: " + r.warningMessage.toStdString());
+    }
+
+    // 3c. No-embed build (allowEmbedded=false) with <appDir>/tools/ffmpeg.exe + ffprobe.exe -> silent OK, no AppData mkpath
+    {
+        QTemporaryDir sandbox;
+        QTemporaryDir emptyPathDir;
+        TEST_ASSERT(sandbox.isValid() && emptyPathDir.isValid(), "temp dirs 3c");
+        const QString appDir = QDir(sandbox.path()).filePath(QStringLiteral("app"));
+        const QString appToolsDir = QDir(appDir).filePath(QStringLiteral("tools"));
+        const QString uncreatedAppData = QDir(sandbox.path()).filePath(QStringLiteral("uncreated_appdata/bin"));
+        TEST_ASSERT(QDir().mkpath(appToolsDir), "mkpath 3c appToolsDir");
+        createDummyFile(QDir(appToolsDir).filePath(QStringLiteral("ffmpeg.exe")), "MZ");
+        createDummyFile(QDir(appToolsDir).filePath(QStringLiteral("ffprobe.exe")), "MZ");
+
+        ScopedToolsEnv env(uncreatedAppData, QDir::toNativeSeparators(emptyPathDir.path()), appDir);
+
+        const StartupToolsCheckResult r = EmbeddedToolsManager::ensureToolsAvailable(false);
+        TEST_ASSERT(r.ok && !r.hadEmbeddedResources && !r.extractionFailed && r.toolsFound,
+                    "no-embed build with <appDir>/tools/ffmpeg+ffprobe must succeed silently");
+        TEST_ASSERT(r.warningMessage.isEmpty(),
+                    "no-embed build must NOT warn when <appDir>/tools/ffmpeg+ffprobe are present");
+        TEST_ASSERT(!QDir(uncreatedAppData).exists(),
+                    "ensureToolsAvailable(false) must NOT create legacy AppData/bin folder");
     }
 }
 

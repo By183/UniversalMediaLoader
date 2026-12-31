@@ -26,6 +26,7 @@ jobs:
           host: "windows"
           target: "desktop"
           arch: "win64_msvc2022_64"
+          modules: "qtimageformats"
 
       - name: Configure CMake
         shell: pwsh
@@ -40,4 +41,75 @@ jobs:
       - name: Run deterministic tests
         shell: pwsh
         run: |
+          $envRoot = Join-Path $env:RUNNER_TEMP "uml_ci_test_env"
+          New-Item -ItemType Directory -Force (Join-Path $envRoot "tools"), (Join-Path $envRoot "roaming"), (Join-Path $envRoot "local") | Out-Null
+          $env:UML_CONFIG_PATH = Join-Path $envRoot "uml_config.json"
+          $env:UML_TOOLS_DIR = Join-Path $envRoot "tools"
+          $env:APPDATA = Join-Path $envRoot "roaming"
+          $env:LOCALAPPDATA = Join-Path $envRoot "local"
           ctest --test-dir build -C Release --output-on-failure -V
+
+      - name: Verify staged release layout (clean PATH and F-11 env guard)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stageRoot = Join-Path $env:RUNNER_TEMP "uml_ci_stage"
+          $stageDir = Join-Path $stageRoot "UniversalMediaLoader-v2.0.2-win64"
+          $stageTools = Join-Path $stageDir "tools"
+          $poisonDir = Join-Path $stageRoot "poison"
+          New-Item -ItemType Directory -Force $stageTools, (Join-Path $poisonDir "tools") | Out-Null
+
+          Copy-Item "build\Release\UniversalMediaLoader.exe" $stageDir
+          if ((Get-Item (Join-Path $stageDir "UniversalMediaLoader.exe")).Length -ge 10MB) {
+            throw "UniversalMediaLoader.exe unexpectedly large; expected UML_EMBED_FFMPEG=OFF"
+          }
+          Get-ChildItem "build\Release\*.dll" | Copy-Item -Destination $stageDir
+          foreach ($sub in @("platforms", "imageformats", "styles", "tls", "iconengines", "networkinformation", "generic")) {
+            $srcSub = Join-Path "build\Release" $sub
+            if (Test-Path $srcSub) {
+              Copy-Item $srcSub (Join-Path $stageDir $sub) -Recurse -Force
+            }
+          }
+          Copy-Item "licenses" (Join-Path $stageDir "licenses") -Recurse -Force
+          foreach ($stub in @("yt-dlp.exe", "tools\ffmpeg.exe", "tools\ffprobe.exe", "tools\qjs.exe")) {
+            [System.IO.File]::WriteAllText((Join-Path $stageDir $stub), "MZ_CI_STUB")
+            [System.IO.File]::WriteAllText((Join-Path $poisonDir $stub), "POISON")
+          }
+          [System.IO.File]::WriteAllText((Join-Path $poisonDir "ffmpeg.exe"), "POISON")
+          [System.IO.File]::WriteAllText((Join-Path $poisonDir "ffprobe.exe"), "POISON")
+
+          $report = Join-Path $stageRoot "ci_layout_report.json"
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Join-Path $stageDir "UniversalMediaLoader.exe")
+          $psi.Arguments = "--verify-image-plugins `"$report`""
+          $psi.WorkingDirectory = $stageDir
+          $psi.UseShellExecute = $false
+          $psi.EnvironmentVariables.Clear()
+          $psi.EnvironmentVariables["SystemRoot"] = $env:SystemRoot
+          $psi.EnvironmentVariables["WINDIR"] = $env:WINDIR
+          $psi.EnvironmentVariables["TEMP"] = $stageRoot
+          $psi.EnvironmentVariables["TMP"] = $stageRoot
+          $psi.EnvironmentVariables["APPDATA"] = (Join-Path $stageRoot "roaming")
+          $psi.EnvironmentVariables["LOCALAPPDATA"] = (Join-Path $stageRoot "local")
+          $psi.EnvironmentVariables["UML_CONFIG_PATH"] = (Join-Path $stageRoot "uml.json")
+          $psi.EnvironmentVariables["UML_APP_DIR"] = $poisonDir
+          $psi.EnvironmentVariables["UML_TOOLS_DIR"] = $poisonDir
+          $psi.EnvironmentVariables["PATH"] = "$env:SystemRoot\System32;$env:SystemRoot"
+          New-Item -ItemType Directory -Force $psi.EnvironmentVariables["APPDATA"], $psi.EnvironmentVariables["LOCALAPPDATA"] | Out-Null
+
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          if (-not $proc.WaitForExit(15000)) { $proc.Kill(); throw "Timed out verifying CI staged layout" }
+          if ($proc.ExitCode -ne 0) { throw "CI staged layout verification failed (exit=$($proc.ExitCode))" }
+          $rep = Get-Content $report -Raw | ConvertFrom-Json
+          if ($rep.appVersion -ne "2.0.2") { throw "Unexpected appVersion: $($rep.appVersion)" }
+          if ($rep.hasEmbeddedResources -ne $false) { throw "Expected hasEmbeddedResources=false" }
+          if ($rep.toolsAvailable -ne $true) { throw "Expected toolsAvailable=true" }
+          if ([System.IO.Path]::GetFullPath($rep.resolvedFfmpegDir).TrimEnd('\') -ine [System.IO.Path]::GetFullPath($stageTools).TrimEnd('\')) {
+            throw "F-11/tools mismatch: $($rep.resolvedFfmpegDir)"
+          }
+          if ([System.IO.Path]::GetFullPath($rep.resolvedYtDlpCmd) -ine [System.IO.Path]::GetFullPath((Join-Path $stageDir "yt-dlp.exe"))) {
+            throw "F-11/yt-dlp mismatch: $($rep.resolvedYtDlpCmd)"
+          }
+          if ([System.IO.Path]::GetFullPath($rep.resolvedJsRuntime) -ine [System.IO.Path]::GetFullPath((Join-Path $stageTools "qjs.exe"))) {
+            throw "F-11/qjs mismatch: $($rep.resolvedJsRuntime)"
+          }

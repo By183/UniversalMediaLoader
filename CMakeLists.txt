@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(UniversalMediaLoader VERSION 2.0.1 LANGUAGES CXX)
+project(UniversalMediaLoader VERSION 2.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,7 @@ set(_UML_HAS_LOCAL_FFMPEG FALSE)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/ffmpeg.exe" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/ffprobe.exe")
     set(_UML_HAS_LOCAL_FFMPEG TRUE)
 endif()
-option(UML_EMBED_FFMPEG "Embed ffmpeg.exe and ffprobe.exe into UniversalMediaLoader.exe via app.rc" ${_UML_HAS_LOCAL_FFMPEG})
+option(UML_EMBED_FFMPEG "Embed ffmpeg.exe and ffprobe.exe into UniversalMediaLoader.exe via app.rc" OFF)
 if(UML_EMBED_FFMPEG AND NOT _UML_HAS_LOCAL_FFMPEG)
     message(FATAL_ERROR
         "UML_EMBED_FFMPEG=ON requires ffmpeg/ffmpeg.exe and ffmpeg/ffprobe.exe. "

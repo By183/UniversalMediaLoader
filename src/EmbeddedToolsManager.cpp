@@ -7,13 +7,106 @@
 #include <QDebug>
 #include <windows.h>
 
+namespace {
+
+bool isStructurallyValidPe(const QString &filePath) {
+    const QFileInfo fi(filePath);
+    const qint64 fileSize = fi.size();
+    if (!fi.exists() || !fi.isFile() || fileSize < 256) {
+        return false;
+    }
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray head = f.read(4096);
+    f.close();
+    if (head.size() < 64 || head[0] != 'M' || head[1] != 'Z') {
+        return false;
+    }
+    const quint32 peOffset =
+        static_cast<quint8>(head[0x3C]) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3D])) << 8) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3E])) << 16) |
+        (static_cast<quint32>(static_cast<quint8>(head[0x3F])) << 24);
+    if (peOffset < 64 || static_cast<qint64>(peOffset) + 24 > head.size()) {
+        return false;
+    }
+    if (head[peOffset] != 'P' || head[peOffset + 1] != 'E' ||
+        head[peOffset + 2] != '\0' || head[peOffset + 3] != '\0') {
+        return false;
+    }
+    const quint16 numSections =
+        static_cast<quint8>(head[peOffset + 6]) |
+        (static_cast<quint16>(static_cast<quint8>(head[peOffset + 7])) << 8);
+    const quint16 optHeaderSize =
+        static_cast<quint8>(head[peOffset + 20]) |
+        (static_cast<quint16>(static_cast<quint8>(head[peOffset + 21])) << 8);
+    if (numSections == 0 || numSections > 96 || optHeaderSize < 96) {
+        return false;
+    }
+    const qint64 secTableOffset = static_cast<qint64>(peOffset) + 24 + optHeaderSize;
+    const qint64 secTableEnd = secTableOffset + static_cast<qint64>(numSections) * 40;
+    if (secTableEnd > head.size() || secTableEnd > fileSize) {
+        return false;
+    }
+    qint64 minRequiredSize = secTableEnd;
+    for (quint16 i = 0; i < numSections; ++i) {
+        const qint64 sh = secTableOffset + static_cast<qint64>(i) * 40;
+        const quint32 rawSize =
+            static_cast<quint8>(head[sh + 16]) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 17])) << 8) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 18])) << 16) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 19])) << 24);
+        const quint32 rawPtr =
+            static_cast<quint8>(head[sh + 20]) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 21])) << 8) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 22])) << 16) |
+            (static_cast<quint32>(static_cast<quint8>(head[sh + 23])) << 24);
+        if (rawSize > 0) {
+            const qint64 secEnd = static_cast<qint64>(rawPtr) + static_cast<qint64>(rawSize);
+            if (secEnd > minRequiredSize) {
+                minRequiredSize = secEnd;
+            }
+        }
+    }
+    return fileSize >= minRequiredSize;
+}
+
+QString resolveApplicationDirForTools() {
+#ifdef UML_ALLOW_TEST_OVERRIDES
+    const QString overrideDir = qEnvironmentVariable("UML_APP_DIR").trimmed();
+    if (!overrideDir.isEmpty()) {
+        return QDir::cleanPath(QDir::fromNativeSeparators(overrideDir));
+    }
+#endif
+    return QCoreApplication::applicationDirPath();
+}
+
+bool dirHasFfmpegAndFfprobe(const QString &dirPath) {
+    if (dirPath.isEmpty()) {
+        return false;
+    }
+    const QFileInfo ff(QDir(dirPath).filePath(QStringLiteral("ffmpeg.exe")));
+    const QFileInfo fp(QDir(dirPath).filePath(QStringLiteral("ffprobe.exe")));
+    return ff.exists() && ff.isFile() && fp.exists() && fp.isFile();
+}
+
+} // namespace
+
 QString EmbeddedToolsManager::resolveToolsDirPath() {
+#ifdef UML_ALLOW_TEST_OVERRIDES
     const QString envOverride = qEnvironmentVariable("UML_TOOLS_DIR").trimmed();
     if (!envOverride.isEmpty()) {
         return QDir::cleanPath(QDir::fromNativeSeparators(envOverride));
     }
+#endif
     const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     return QDir::cleanPath(appData + QStringLiteral("/bin"));
+}
+
+QString EmbeddedToolsManager::peekToolsDirPath() {
+    return resolveToolsDirPath();
 }
 
 QString EmbeddedToolsManager::getToolsDir() {
@@ -51,6 +144,14 @@ bool EmbeddedToolsManager::extractResourceIfMissing(
     if (targetInfo.exists() && targetInfo.isFile() && targetInfo.size() == static_cast<qint64>(resSize)) {
         qDebug() << "[EMBEDDED_TOOLS] Tool already extracted & size matches:" << targetFilePath
                  << "(" << resSize << "bytes)";
+        return true;
+    }
+
+    // Only yt-dlp.exe is user-updatable: preserve an existing structurally valid PE yt-dlp.exe,
+    // while repairing/updating all other embedded tools (ffmpeg.exe, ffprobe.exe) whenever size differs.
+    if (targetInfo.fileName().compare(QStringLiteral("yt-dlp.exe"), Qt::CaseInsensitive) == 0 &&
+        isStructurallyValidPe(targetFilePath)) {
+        qDebug() << "[EMBEDDED_TOOLS] Preserving existing valid yt-dlp.exe:" << targetFilePath;
         return true;
     }
 
@@ -104,26 +205,25 @@ bool EmbeddedToolsManager::extractResourceIfMissing(
 }
 
 bool EmbeddedToolsManager::areToolsAvailableOnSystem(const QString &toolsDir) {
-    // 1. Check target tools directory (%APPDATA%\UniversalMediaLoader\bin or UML_TOOLS_DIR)
-    if (!toolsDir.isEmpty()) {
-        const QFileInfo ff(QDir(toolsDir).filePath(QStringLiteral("ffmpeg.exe")));
-        const QFileInfo fp(QDir(toolsDir).filePath(QStringLiteral("ffprobe.exe")));
-        if (ff.exists() && ff.isFile() && fp.exists() && fp.isFile()) {
-            return true;
-        }
-    }
-
-    // 2. Check local application directory ffmpeg/ folder
-    const QString appDir = QCoreApplication::applicationDirPath();
+    // 1. Primary release layout: <appDir>/tools/ffmpeg.exe + ffprobe.exe
+    const QString appDir = resolveApplicationDirForTools();
     if (!appDir.isEmpty()) {
-        const QFileInfo ff(QDir(appDir).filePath(QStringLiteral("ffmpeg/ffmpeg.exe")));
-        const QFileInfo fp(QDir(appDir).filePath(QStringLiteral("ffmpeg/ffprobe.exe")));
-        if (ff.exists() && ff.isFile() && fp.exists() && fp.isFile()) {
+        if (dirHasFfmpegAndFfprobe(QDir(appDir).filePath(QStringLiteral("tools")))) {
+            return true;
+        }
+        // 2. Local dev/source-tree layout: <appDir>/ffmpeg/ffmpeg.exe + ffprobe.exe
+        if (dirHasFfmpegAndFfprobe(QDir(appDir).filePath(QStringLiteral("ffmpeg")))) {
             return true;
         }
     }
 
-    // 3. Check system PATH (both ffmpeg and ffprobe must be reachable)
+    // 3. Legacy v2.0.1 %APPDATA%\UniversalMediaLoader\bin (or UML_TOOLS_DIR in test builds), read-only
+    const QString effectiveToolsDir = toolsDir.isEmpty() ? resolveToolsDirPath() : toolsDir;
+    if (dirHasFfmpegAndFfprobe(effectiveToolsDir)) {
+        return true;
+    }
+
+    // 4. System PATH (both ffmpeg and ffprobe must be reachable)
     const QString sysFfmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     const QString sysFfprobe = QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
     return (!sysFfmpeg.isEmpty() && !sysFfprobe.isEmpty());
@@ -183,25 +283,27 @@ StartupToolsCheckResult EmbeddedToolsManager::ensureToolsAvailable(bool allowEmb
         return res;
     }
 
-    // No embedded RCDATA (e.g. build configured with -DUML_EMBED_FFMPEG=OFF):
-    // do not warn if ffmpeg and ffprobe are already available on the machine.
+    // No embedded RCDATA (default build with -DUML_EMBED_FFMPEG=OFF):
+    // do not warn if ffmpeg and ffprobe are available in <appDir>/tools, <appDir>/ffmpeg, legacy AppData, or PATH.
     res.toolsFound = areToolsAvailableOnSystem(res.targetDir);
     if (res.toolsFound) {
         res.ok = true;
         return res;
     }
 
+    const QString expectedAppToolsDir = QDir::toNativeSeparators(
+        QDir(resolveApplicationDirForTools()).filePath(QStringLiteral("tools")));
     res.ok = false;
     res.errorDetail = QStringLiteral(
-        "Встроенные ffmpeg.exe и ffprobe.exe отсутствуют в этой сборке и не найдены в системе (AppData, папка ffmpeg рядом с программой или PATH).");
+        "Не найдены ffmpeg.exe и ffprobe.exe в папке tools рядом с программой, в AppData или в PATH.");
     res.warningTitle = QStringLiteral("FFmpeg не найден");
     res.warningMessage = QStringLiteral(
         "Не удалось найти ffmpeg.exe и ffprobe.exe.\n\n"
         "Ожидаемая папка: %1\n"
         "Причина: %2\n\n"
-        "Установите ffmpeg (добавьте в PATH) или поместите ffmpeg.exe и ffprobe.exe в указанную папку; "
-        "при проблемах с записью проверьте права доступа к папке или настройки антивируса.")
-        .arg(nativeDir, res.errorDetail);
+        "Распакуйте папку tools из архива релиза рядом с UniversalMediaLoader.exe или установите FFmpeg (добавьте в PATH). "
+        "Без FFmpeg объединение потоков, конвертация в MP3 и обрезка по времени могут не работать.")
+        .arg(expectedAppToolsDir, res.errorDetail);
     return res;
 }
 
