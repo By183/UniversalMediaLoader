@@ -18,6 +18,7 @@ constexpr qint64 kMaxChecksumsBytes = 1024 * 1024; // 1 MiB safety cap for SHA2-
 constexpr int kNetworkTransferTimeoutMs = 30000;
 constexpr int kDefaultVerifyTimeoutMs = 20000;
 constexpr qint64 kMinPeFileBytes = 256;
+const QString kAppBackupSuffix = QStringLiteral(".uml-bak");
 
 QUrl buildReleaseFileUrl(const QUrl &baseUrl, const QString &fileName) {
     QString baseStr = baseUrl.toString();
@@ -115,6 +116,30 @@ bool moveFileAtomicReplace(const QString &fromPath, const QString &toPath, unsig
 #endif
 }
 
+bool moveFileNoOverwrite(const QString &fromPath, const QString &toPath, unsigned long *winErrOut = nullptr) {
+#ifdef Q_OS_WIN
+    const std::wstring wFrom = QDir::toNativeSeparators(fromPath).toStdWString();
+    const std::wstring wTo = QDir::toNativeSeparators(toPath).toStdWString();
+    if (MoveFileExW(wFrom.c_str(), wTo.c_str(), MOVEFILE_WRITE_THROUGH) != 0) {
+        return true;
+    }
+    if (winErrOut) {
+        *winErrOut = GetLastError();
+    }
+    return false;
+#else
+    if (QFileInfo::exists(toPath)) {
+        if (winErrOut) *winErrOut = 183;
+        return false;
+    }
+    const bool ok = QFile::rename(fromPath, toPath);
+    if (!ok && winErrOut) {
+        *winErrOut = 1;
+    }
+    return ok;
+#endif
+}
+
 bool copyFileOverwrite(const QString &fromPath, const QString &toPath, unsigned long *winErrOut = nullptr) {
 #ifdef Q_OS_WIN
     const std::wstring wFrom = QDir::toNativeSeparators(fromPath).toStdWString();
@@ -138,18 +163,115 @@ bool copyFileOverwrite(const QString &fromPath, const QString &toPath, unsigned 
 #endif
 }
 
+bool copyFileNoOverwrite(const QString &fromPath, const QString &toPath, unsigned long *winErrOut = nullptr) {
+#ifdef Q_OS_WIN
+    const std::wstring wFrom = QDir::toNativeSeparators(fromPath).toStdWString();
+    const std::wstring wTo = QDir::toNativeSeparators(toPath).toStdWString();
+    if (CopyFileW(wFrom.c_str(), wTo.c_str(), TRUE) != 0) {
+        return true;
+    }
+    if (winErrOut) {
+        *winErrOut = GetLastError();
+    }
+    return false;
+#else
+    if (QFileInfo::exists(toPath)) {
+        if (winErrOut) *winErrOut = 183;
+        return false;
+    }
+    const bool ok = QFile::copy(fromPath, toPath);
+    if (!ok && winErrOut) {
+        *winErrOut = 1;
+    }
+    return ok;
+#endif
+}
+
+enum class TargetRecoveryPrep {
+    Absent,
+    EmptyZeroByte,
+    RenamedAside,
+    Failed
+};
+
+TargetRecoveryPrep prepareTargetForRecovery(const QString &targetFilePath) {
+#ifdef Q_OS_WIN
+    const std::wstring wTarget = QDir::toNativeSeparators(targetFilePath).toStdWString();
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    if (!GetFileAttributesExW(wTarget.c_str(), GetFileExInfoStandard, &fad)) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+            return TargetRecoveryPrep::Absent;
+        }
+        return TargetRecoveryPrep::Failed;
+    }
+    if ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return TargetRecoveryPrep::Failed;
+    }
+    const quint64 fileSize =
+        (static_cast<quint64>(fad.nFileSizeHigh) << 32) |
+        static_cast<quint64>(fad.nFileSizeLow);
+    const bool isReparse = (fad.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    if (fileSize == 0 && !isReparse) {
+        return TargetRecoveryPrep::EmptyZeroByte;
+    }
+
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"));
+    for (int i = 0; i < 1000; ++i) {
+        const QString asidePath = (i == 0)
+            ? QStringLiteral("%1.invalid.%2").arg(targetFilePath, stamp)
+            : QStringLiteral("%1.invalid.%2_%3").arg(targetFilePath, stamp).arg(i);
+        unsigned long moveErr = 0;
+        if (moveFileNoOverwrite(targetFilePath, asidePath, &moveErr)) {
+            return TargetRecoveryPrep::RenamedAside;
+        }
+        if (moveErr == ERROR_ALREADY_EXISTS || moveErr == ERROR_FILE_EXISTS) {
+            continue;
+        }
+        return TargetRecoveryPrep::Failed;
+    }
+    return TargetRecoveryPrep::Failed;
+#else
+    const QFileInfo fi(targetFilePath);
+    if (!fi.exists() && !fi.isSymLink()) {
+        return TargetRecoveryPrep::Absent;
+    }
+    if (fi.isDir()) {
+        return TargetRecoveryPrep::Failed;
+    }
+    if (fi.size() == 0 && !fi.isSymLink()) {
+        return TargetRecoveryPrep::EmptyZeroByte;
+    }
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"));
+    for (int i = 0; i < 1000; ++i) {
+        const QString asidePath = (i == 0)
+            ? QStringLiteral("%1.invalid.%2").arg(targetFilePath, stamp)
+            : QStringLiteral("%1.invalid.%2_%3").arg(targetFilePath, stamp).arg(i);
+        if (moveFileNoOverwrite(targetFilePath, asidePath)) {
+            return TargetRecoveryPrep::RenamedAside;
+        }
+    }
+    return TargetRecoveryPrep::Failed;
+#endif
+}
+
 void cleanupUnlockedStaleBackups(const QString &targetFilePath) {
     const QFileInfo targetInfo(targetFilePath);
     const QDir dir = targetInfo.dir();
-    const QString primaryName = targetInfo.fileName() + QStringLiteral(".bak");
+    const QString primaryName = targetInfo.fileName() + kAppBackupSuffix;
     const QString primaryPath = dir.filePath(primaryName);
     if (QFile::exists(primaryPath)) {
         QFile::remove(primaryPath);
     }
+    const QRegularExpression rxIndexed(
+        QStringLiteral("^%1\\.\\d+$").arg(QRegularExpression::escape(primaryName)),
+        QRegularExpression::CaseInsensitiveOption);
     const QFileInfoList extraBaks = dir.entryInfoList(
         {primaryName + QStringLiteral(".*")}, QDir::Files);
     for (const QFileInfo &fi : extraBaks) {
-        QFile::remove(fi.absoluteFilePath());
+        if (rxIndexed.match(fi.fileName()).hasMatch()) {
+            QFile::remove(fi.absoluteFilePath());
+        }
     }
 }
 
@@ -183,16 +305,25 @@ bool probeDirectoryWritable(const QString &dirPath) {
         return false;
     }
 
-    const QString probePath = QDir(dirPath).filePath(
-        QStringLiteral(".yt-dlp_write_probe_%1.tmp").arg(QCoreApplication::applicationPid()));
-    QFile probe(probePath);
-    if (!probe.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        return false;
+    for (int n = 0; n < 64; ++n) {
+        const QString probePath = QDir(dirPath).filePath(
+            QStringLiteral(".uml_write_probe_%1_%2.tmp").arg(QCoreApplication::applicationPid()).arg(n));
+        if (QFileInfo::exists(probePath)) {
+            continue;
+        }
+        QFile probe(probePath);
+        if (!probe.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+            if (QFileInfo::exists(probePath)) {
+                continue;
+            }
+            return false;
+        }
+        const bool written = (probe.write("w", 1) == 1) && probe.flush();
+        probe.close();
+        const bool removed = QFile::remove(probePath);
+        return written && removed;
     }
-    const bool written = (probe.write("w", 1) == 1) && probe.flush();
-    probe.close();
-    const bool removed = QFile::remove(probePath);
-    return written && removed;
+    return false;
 }
 
 enum class TargetReplaceCheck {
@@ -313,30 +444,44 @@ bool EngineUpdater::recoverFromBackupIfNeeded(const QString &targetDir, QString 
     const QDir dir(targetDir);
     const QString targetFilePath = dir.filePath(QStringLiteral("yt-dlp.exe"));
 
-    // Req 3: NEVER overwrite an existing structurally valid yt-dlp.exe with a .bak copy.
-    // A missing, 0-byte, or mid-PE truncated yt-dlp.exe CAN be auto-recovered from a valid .bak.
+    // Req 3: NEVER overwrite an existing structurally valid yt-dlp.exe with a backup copy.
+    // A missing, 0-byte, or invalid yt-dlp.exe CAN be auto-recovered from a valid app-owned (.uml-bak*)
+    // or legacy (.bak*) backup. Any non-empty invalid yt-dlp.exe is renamed aside before replacement,
+    // and legacy .bak* files are read-only (never deleted or moved away).
     if (isStructurallyValidPe(targetFilePath)) {
         return false;
     }
 
-    QStringList candidates;
-    candidates.append(targetFilePath + QStringLiteral(".bak"));
+    struct BackupCandidate {
+        QString path;
+        bool appOwned = false;
+    };
+    QList<BackupCandidate> candidates;
+    candidates.append({targetFilePath + kAppBackupSuffix, true});
     for (int i = 1; i <= 64; ++i) {
-        candidates.append(QStringLiteral("%1.bak.%2").arg(targetFilePath).arg(i));
+        candidates.append({QStringLiteral("%1%2.%3").arg(targetFilePath, kAppBackupSuffix).arg(i), true});
+    }
+    candidates.append({targetFilePath + QStringLiteral(".bak"), false});
+    for (int i = 1; i <= 64; ++i) {
+        candidates.append({QStringLiteral("%1.bak.%2").arg(targetFilePath).arg(i), false});
     }
 
     QString bestBakPath;
+    bool bestBakIsAppOwned = false;
     qint64 bestBakMtime = -1;
     qint64 bestBakSize = 0;
 
-    for (const QString &cand : candidates) {
-        if (!isStructurallyValidPe(cand)) {
+    for (const BackupCandidate &cand : candidates) {
+        if (!isStructurallyValidPe(cand.path)) {
             continue;
         }
-        const QFileInfo fi(cand);
+        const QFileInfo fi(cand.path);
         const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
-        if (bestBakPath.isEmpty() || mtime > bestBakMtime) {
-            bestBakPath = cand;
+        if (bestBakPath.isEmpty() ||
+            mtime > bestBakMtime ||
+            (mtime == bestBakMtime && cand.appOwned && !bestBakIsAppOwned)) {
+            bestBakPath = cand.path;
+            bestBakIsAppOwned = cand.appOwned;
             bestBakMtime = mtime;
             bestBakSize = fi.size();
         }
@@ -346,30 +491,75 @@ bool EngineUpdater::recoverFromBackupIfNeeded(const QString &targetDir, QString 
         return false;
     }
 
-    // Req 1: Never delete the last working copy. Copy to a temporary file first and swap atomically;
-    // only remove the backup after yt-dlp.exe is verified on disk. If CopyFileW fails (e.g. disk full),
-    // fall back to atomic same-volume MoveFileExW (0 extra disk blocks, never deletes on failure).
-    const QString recoverTmp = targetFilePath + QStringLiteral(".recover.tmp");
-    QFile::remove(recoverTmp);
+    // Copy to a unique non-existing temporary file first so we never clobber user files or lose the last
+    // working copy. Only delete/move app-owned (.uml-bak*) backups; NEVER delete or move legacy .bak*.
+    QString recoverTmp;
+    bool copiedToTmp = false;
+    for (int i = 0; i < 64; ++i) {
+        const QString candTmp = QStringLiteral("%1.uml-recover.%2_%3.tmp")
+                                    .arg(targetFilePath)
+                                    .arg(QCoreApplication::applicationPid())
+                                    .arg(i);
+        if (QFileInfo::exists(candTmp)) {
+            continue;
+        }
+        unsigned long copyErr = 0;
+        if (copyFileNoOverwrite(bestBakPath, candTmp, &copyErr)) {
+            const QFileInfo tmpInfo(candTmp);
+            if (tmpInfo.exists() && tmpInfo.size() == bestBakSize && isStructurallyValidPe(candTmp)) {
+                recoverTmp = candTmp;
+                copiedToTmp = true;
+                break;
+            }
+            QFile::remove(candTmp);
+            break;
+        }
+#ifdef Q_OS_WIN
+        if (copyErr == ERROR_FILE_EXISTS || copyErr == ERROR_ALREADY_EXISTS) {
+            continue;
+        }
+#endif
+        if (QFileInfo::exists(candTmp)) {
+            QFile::remove(candTmp);
+        }
+        break;
+    }
 
     bool restored = false;
-    if (copyFileOverwrite(bestBakPath, recoverTmp)) {
-        const QFileInfo tmpInfo(recoverTmp);
-        if (tmpInfo.exists() && tmpInfo.size() == bestBakSize &&
-            moveFileAtomicReplace(recoverTmp, targetFilePath)) {
+    if (copiedToTmp) {
+        const TargetRecoveryPrep prep = prepareTargetForRecovery(targetFilePath);
+        if (prep == TargetRecoveryPrep::Failed) {
+            QFile::remove(recoverTmp);
+            return false;
+        }
+        const bool moved = (prep == TargetRecoveryPrep::EmptyZeroByte)
+            ? moveFileAtomicReplace(recoverTmp, targetFilePath)
+            : moveFileNoOverwrite(recoverTmp, targetFilePath);
+        if (moved) {
             const QFileInfo afterInfo(targetFilePath);
             if (afterInfo.exists() && afterInfo.size() == bestBakSize) {
                 restored = true;
-                QFile::remove(bestBakPath); // Non-fatal if locked by an older process
+                if (bestBakIsAppOwned) {
+                    QFile::remove(bestBakPath); // Non-fatal if locked by an older process
+                }
             }
         }
-    }
-
-    if (!restored) {
-        QFile::remove(recoverTmp);
-        if (moveFileAtomicReplace(bestBakPath, targetFilePath)) {
+        if (!restored && !recoverTmp.isEmpty() && QFileInfo::exists(recoverTmp)) {
+            QFile::remove(recoverTmp);
+        }
+    } else if (bestBakIsAppOwned) {
+        // Disk-full fallback (0 extra blocks): allowed ONLY for app-owned .uml-bak* backups,
+        // and only after safely renaming any non-empty invalid yt-dlp.exe aside.
+        const TargetRecoveryPrep prep = prepareTargetForRecovery(targetFilePath);
+        if (prep == TargetRecoveryPrep::Failed) {
+            return false;
+        }
+        const bool moved = (prep == TargetRecoveryPrep::EmptyZeroByte)
+            ? moveFileAtomicReplace(bestBakPath, targetFilePath)
+            : moveFileNoOverwrite(bestBakPath, targetFilePath);
+        if (moved) {
             const QFileInfo afterInfo(targetFilePath);
-            restored = (afterInfo.exists() && afterInfo.size() > 0);
+            restored = (afterInfo.exists() && afterInfo.size() == bestBakSize);
         }
     }
 
@@ -982,16 +1172,17 @@ void EngineUpdater::commitVerifiedBinarySwap(const QString &versionStr, bool ver
         }
     }
 
-    // Conditional CopyFileW backup:
+    // Conditional CopyFileW backup using app-owned backup names (.uml-bak / .uml-bak.N):
+    // - Never overwrite or delete any user-created yt-dlp.exe.bak / .bak.N.
     // - If yt-dlp.exe does not exist yet (fresh install), skip CopyFileW.
-    // - If yt-dlp.exe exists, copy it into .bak (or .bak.N if .bak is locked); if CopyFileW fails,
+    // - If yt-dlp.exe exists, copy it into .uml-bak (or .uml-bak.N if locked); if CopyFileW fails,
     //   abort BEFORE MoveFileExW so the existing working yt-dlp.exe is never touched.
     QString backupPath;
     if (hadExisting) {
         QStringList candidates;
-        candidates.append(m_targetFilePath + QStringLiteral(".bak"));
+        candidates.append(m_targetFilePath + kAppBackupSuffix);
         for (int i = 1; i <= 64; ++i) {
-            candidates.append(QStringLiteral("%1.bak.%2").arg(m_targetFilePath).arg(i));
+            candidates.append(QStringLiteral("%1%2.%3").arg(m_targetFilePath, kAppBackupSuffix).arg(i));
         }
 
         const qint64 expectedBackupSize = curTargetInfo.size();
@@ -1025,7 +1216,7 @@ void EngineUpdater::commitVerifiedBinarySwap(const QString &versionStr, bool ver
 
         if (backupPath.isEmpty()) {
             QFile::remove(m_verifyFilePath);
-            failUpdate(QStringLiteral("❌  Не удалось создать резервную копию yt-dlp.exe.bak (недостаточно места или нет доступа). Текущая рабочая версия сохранена."));
+            failUpdate(QStringLiteral("❌  Не удалось создать резервную копию yt-dlp.exe.uml-bak (недостаточно места или нет доступа). Текущая рабочая версия сохранена."));
             return;
         }
     }

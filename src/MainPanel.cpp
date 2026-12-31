@@ -11,7 +11,9 @@ MainPanel::MainPanel(QWidget *parent)
     : QWidget(parent),
       m_isDownloading(false),
       m_isUpdatingEngine(false),
-      m_isCancelling(false)
+      m_isCancelling(false),
+      m_startIsAutoFilled(false),
+      m_isSettingAutoStart(false)
 {
     setObjectName("MainPanelWidget");
     setAttribute(Qt::WA_StyledBackground, true);
@@ -177,6 +179,12 @@ MainPanel::MainPanel(QWidget *parent)
     m_timeStartInput->setPlaceholderText("мин или чч:мм:сс");
     m_timeStartInput->setToolTip("Введите минуты (например 50) или время в формате чч:мм:сс (например 1:20:00)");
     m_timeStartInput->setFixedHeight(38);
+    connect(m_timeStartInput, &QLineEdit::textChanged, this, [this](const QString &) {
+        if (!m_isSettingAutoStart) {
+            m_startIsAutoFilled = false;
+            m_autoFilledStart.clear();
+        }
+    });
     startPairLayout->addWidget(startLabel);
     startPairLayout->addWidget(m_timeStartInput, 1);
 
@@ -267,20 +275,31 @@ void MainPanel::parseAndSetTimestampFromUrl(const QString &urlStr) {
     }
 
     const QString current = m_timeStartInput->text().trimmed();
-    const bool fieldIsAuto = !m_autoFilledStart.isEmpty() && current == m_autoFilledStart;
+    const bool fieldIsAuto = m_startIsAutoFilled && !m_autoFilledStart.isEmpty() && current == m_autoFilledStart;
     const bool fieldFree = current.isEmpty() || fieldIsAuto;
     const bool cropChecked = m_cropCheckBox->isChecked();
 
     if (!formatted.isEmpty()) {
-        if (fieldFree && !cropChecked) {
+        if (fieldFree) {
+            m_isSettingAutoStart = true;
             m_timeStartInput->setText(formatted);
+            m_isSettingAutoStart = false;
+            m_startIsAutoFilled = true;
             m_autoFilledStart = formatted;
-            setStatus(QStringLiteral("⏱  В ссылке есть таймкод %1 — включите «Обрезку по времени», чтобы скачать с этого места").arg(formatted));
+            if (cropChecked) {
+                setStatus(QStringLiteral("⏱  Начало обрезки обновлено по таймкоду ссылки: %1").arg(formatted));
+            } else {
+                setStatus(QStringLiteral("⏱  В ссылке есть таймкод %1 — включите «Обрезку по времени», чтобы скачать с этого места").arg(formatted));
+            }
         }
-    } else if (fieldIsAuto && !cropChecked) {
+    } else if (fieldIsAuto) {
+        m_isSettingAutoStart = true;
         m_timeStartInput->clear();
+        m_isSettingAutoStart = false;
+        m_startIsAutoFilled = false;
         m_autoFilledStart.clear();
-        if (m_statusLabel->text().startsWith(QStringLiteral("⏱  В ссылке есть таймкод"))) {
+        if (m_statusLabel->text().startsWith(QStringLiteral("⏱  В ссылке есть таймкод")) ||
+            m_statusLabel->text().startsWith(QStringLiteral("⏱  Начало обрезки обновлено по таймкоду ссылки"))) {
             setStatus(QStringLiteral("Готов к работе"));
         }
     }

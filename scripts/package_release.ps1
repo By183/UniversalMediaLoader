@@ -550,7 +550,7 @@ try {
 }
 
 Write-Host "=== 8. Audit Staging Folder & PE Import Closure ==="
-$forbiddenPatterns = @("*.pdb", "*.lib", "*.exp", "*.ilk", "*.obj", "Test*.exe", "Fake*.exe", "*.tmp", "*.download", "*.bak*")
+$forbiddenPatterns = @("*.pdb", "*.lib", "*.exp", "*.ilk", "*.obj", "Test*.exe", "Fake*.exe", "*.tmp", "*.download", "*.bak*", "*.invalid*")
 $forbidden = @(Get-ChildItem $StageDir -Recurse -File -Include $forbiddenPatterns)
 if ($forbidden.Count -gt 0) {
     throw "Forbidden artifacts found in staging folder: $($forbidden.FullName -join ', ')"

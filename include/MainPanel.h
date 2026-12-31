@@ -78,6 +78,8 @@ private:
     bool m_isUpdatingEngine;
     bool m_isCancelling;
     QString m_autoFilledStart;
+    bool m_startIsAutoFilled;
+    bool m_isSettingAutoStart;
 };
 
 #endif // MAINPANEL_H

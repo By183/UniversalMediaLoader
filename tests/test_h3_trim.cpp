@@ -315,6 +315,7 @@ public:
         bool supportRanges = true;
         qint64 advertisedHeadContentLength = -1;
         bool omitHeadContentLength = false;
+        QByteArray rawHeadContentLengthOverride;
     };
 
     explicit LocalRangeHttpServer(QObject *parent = nullptr) : QObject(parent) {
@@ -328,8 +329,10 @@ public:
 
     void setRoute(const QString &path, const QByteArray &contentType, const QByteArray &body,
                   bool supportRanges, qint64 advertisedHeadContentLength = -1,
-                  bool omitHeadContentLength = false) {
-        m_routes.insert(path, Route{contentType, body, supportRanges, advertisedHeadContentLength, omitHeadContentLength});
+                  bool omitHeadContentLength = false,
+                  const QByteArray &rawHeadContentLengthOverride = QByteArray()) {
+        m_routes.insert(path, Route{contentType, body, supportRanges, advertisedHeadContentLength,
+                                    omitHeadContentLength, rawHeadContentLengthOverride});
     }
 
     int requestCount(const QString &path) const {
@@ -354,7 +357,7 @@ private:
     void onNewConnection() {
         while (QTcpSocket *sock = m_server.nextPendingConnection()) {
             auto *reqBuf = new QByteArray();
-            QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, reqBuf]() {
+            auto handleIncoming = [this, sock, reqBuf]() {
                 reqBuf->append(sock->readAll());
                 const int hdrEnd = reqBuf->indexOf("\r\n\r\n");
                 if (hdrEnd < 0) return;
@@ -390,10 +393,14 @@ private:
                         "HTTP/1.1 200 OK\r\n"
                         "Content-Type: " + r.contentType + "\r\n";
                     if (!r.omitHeadContentLength) {
-                        const qint64 headLen = (r.advertisedHeadContentLength > 0)
-                            ? r.advertisedHeadContentLength
-                            : total;
-                        hdr += "Content-Length: " + QByteArray::number(headLen) + "\r\n";
+                        if (!r.rawHeadContentLengthOverride.isEmpty()) {
+                            hdr += "Content-Length: " + r.rawHeadContentLengthOverride + "\r\n";
+                        } else {
+                            const qint64 headLen = (r.advertisedHeadContentLength > 0)
+                                ? r.advertisedHeadContentLength
+                                : total;
+                            hdr += "Content-Length: " + QByteArray::number(headLen) + "\r\n";
+                        }
                     }
                     if (r.supportRanges) {
                         hdr += "Accept-Ranges: bytes\r\n";
@@ -464,7 +471,11 @@ private:
                 sock->write(r.body);
                 sock->flush();
                 sock->disconnectFromHost();
-            });
+            };
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, handleIncoming);
+            if (sock->bytesAvailable() > 0) {
+                handleIncoming();
+            }
             QObject::connect(sock, &QTcpSocket::disconnected, sock, [sock, reqBuf]() {
                 delete reqBuf;
                 sock->deleteLater();
@@ -1163,6 +1174,74 @@ int runOfflineSuite(const QString &fakeYtDlp, const QString &fakeFfDir) {
                 TEST_ASSERT(findFilesMatchingPrefixRecursive(outDir.path(), QStringLiteral("_umlsrc_")).isEmpty(),
                             "S12B: _umlsrc_* (.part/.ytdl) leaked after disk-space abort");
                 TEST_ASSERT(listStagingDirs(outDir.path()).isEmpty(), "S12B: staging dir leaked");
+            }
+
+            // 12C: Duplicate/raw Content-Length header on HEAD (where Qt's parsed ContentLengthHeader is invalid)
+            // must STILL be parsed via rawHeader("Content-Length") and reject fallback before Step 2a!
+            {
+                QTemporaryDir outDir;
+                TEST_ASSERT(outDir.isValid(), "S12C outDir");
+                const QStorageInfo storage(outDir.path());
+                TEST_ASSERT(storage.isValid() && storage.isReady() && storage.bytesAvailable() > 200LL * 1024 * 1024,
+                            "S12C: QStorageInfo unavailable on temp drive");
+                const qint64 sourceJustUnderAvail = storage.bytesAvailable() - (10LL * 1024 * 1024);
+                const QByteArray numStr = QByteArray::number(sourceJustUnderAvail);
+                const QByteArray dupHeader = numStr + ", " + numStr;
+
+                LocalRangeHttpServer server;
+                server.setRoute(QStringLiteral("/norange_fake_disk_head.mp4"),
+                                "video/mp4",
+                                QByteArray("TINY_PLACEHOLDER"),
+                                false,
+                                -1,
+                                false,
+                                dupHeader);
+
+                const RunResult r = runProcess({
+                    fakeYtDlp, server.urlFor(QStringLiteral("/norange_fake_disk_head.mp4")), outDir.path(),
+                    QStringLiteral("-o"), QDir::toNativeSeparators(QDir(outDir.path()).filePath(QStringLiteral("clip.%(ext)s"))),
+                    QStringLiteral("--download-sections"), QStringLiteral("*00:00:02-inf"),
+                    QStringLiteral("--ffmpeg-location"), fakeFfDir
+                }, outDir.path());
+
+                TEST_ASSERT(!r.success, "S12C: fallback must fail when raw/duplicate HEAD Content-Length exceeds half free space");
+                TEST_ASSERT(server.headRequestCount(QStringLiteral("/norange_fake_disk_head.mp4")) >= 1,
+                            "S12C: HEAD probe was not sent");
+                TEST_ASSERT(!QFileInfo::exists(QDir(outDir.path()).filePath(QStringLiteral("step2a_unexpected_started.flag"))),
+                            "S12C: Step 2a started because raw Content-Length was ignored!");
+                TEST_ASSERT(hasDiskSpaceErrorLog(r.logs), "S12C: missing Russian disk-space error message");
+                TEST_ASSERT(listStagingDirs(outDir.path()).isEmpty(), "S12C: staging dir leaked");
+            }
+
+            // 12D: Saturated qint64 requiredBytes (LLONG_MAX) must NEVER pass hasEnoughDiskSpace even when avail == LLONG_MAX
+            {
+                TEST_ASSERT(!CommandBuilder::hasEnoughDiskSpace(LLONG_MAX, LLONG_MAX),
+                            "S12D: overflow-saturated requiredBytes (LLONG_MAX) must NEVER pass disk-space check!");
+                TEST_ASSERT(!CommandBuilder::hasEnoughDiskSpace(-1, LLONG_MAX),
+                            "S12D: overflow-saturated requiredBytes (LLONG_MAX) must reject even on unknown FS");
+
+                QTemporaryDir outDir;
+                TEST_ASSERT(outDir.isValid(), "S12D outDir");
+                const qint64 hugeSource = LLONG_MAX - (10LL * 1024 * 1024);
+                LocalRangeHttpServer server;
+                server.setRoute(QStringLiteral("/norange_fake_disk_head.mp4"),
+                                "video/mp4",
+                                QByteArray("TINY_PLACEHOLDER"),
+                                false,
+                                hugeSource);
+
+                const RunResult r = runProcess({
+                    fakeYtDlp, server.urlFor(QStringLiteral("/norange_fake_disk_head.mp4")), outDir.path(),
+                    QStringLiteral("-o"), QDir::toNativeSeparators(QDir(outDir.path()).filePath(QStringLiteral("clip.%(ext)s"))),
+                    QStringLiteral("--download-sections"), QStringLiteral("*00:00:02-inf"),
+                    QStringLiteral("--ffmpeg-location"), fakeFfDir
+                }, outDir.path());
+
+                TEST_ASSERT(!r.success, "S12D: huge LLONG_MAX-adjacent Content-Length must reject fallback");
+                TEST_ASSERT(!QFileInfo::exists(QDir(outDir.path()).filePath(QStringLiteral("step2a_unexpected_started.flag"))),
+                            "S12D: Step 2a started despite overflow-saturated required disk bytes!");
+                TEST_ASSERT(hasDiskSpaceErrorLog(r.logs), "S12D: missing Russian disk-space error message");
+                TEST_ASSERT(listStagingDirs(outDir.path()).isEmpty(), "S12D: staging dir leaked");
             }
         }},
         {"S13_duration_lower_bound_truncated_end_inf_and_end_beyond_source", [&]() {

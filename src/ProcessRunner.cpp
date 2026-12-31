@@ -2840,11 +2840,37 @@ bool ProcessRunner::checkAvailableDiskSpaceForStage(qint64 requiredBytes, QStrin
     if (probeDir.isEmpty()) {
         return true;
     }
-    const QStorageInfo storage(probeDir);
-    if (!storage.isValid() || !storage.isReady()) {
+
+    qint64 avail = -1;
+    bool haveAvail = false;
+    ULARGE_INTEGER freeBytesAvail = {};
+    if (GetDiskFreeSpaceExW(toWinLongPath(probeDir).c_str(), &freeBytesAvail, nullptr, nullptr) != 0) {
+        avail = (freeBytesAvail.QuadPart > static_cast<ULONGLONG>(LLONG_MAX))
+            ? LLONG_MAX
+            : static_cast<qint64>(freeBytesAvail.QuadPart);
+        haveAvail = true;
+    } else {
+        const QStorageInfo storage(probeDir);
+        if (storage.isValid() && storage.isReady()) {
+            avail = storage.bytesAvailable();
+            haveAvail = (avail >= 0);
+        }
+    }
+
+    if (requiredBytes >= LLONG_MAX) {
+        if (outErrorMessage) {
+            const qint64 availMb = haveAvail ? qMax<qint64>(0, avail / (1024LL * 1024LL)) : 0;
+            *outErrorMessage = QStringLiteral(
+                "❌  Недостаточно свободного места на диске для скачивания источника и локальной обрезки "
+                "(%1 МБ доступно)")
+                .arg(availMb);
+        }
+        return false;
+    }
+
+    if (!haveAvail) {
         return true;
     }
-    const qint64 avail = storage.bytesAvailable();
     if (CommandBuilder::hasEnoughDiskSpace(avail, requiredBytes)) {
         return true;
     }
@@ -2912,7 +2938,7 @@ void ProcessRunner::startFallbackPreflightHead() {
                      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
     m_headReply = m_netManager->head(req);
     connect(m_headReply, &QNetworkReply::finished, this, &ProcessRunner::onFallbackHeadFinished);
-    m_headTimeoutTimer->start(3000);
+    m_headTimeoutTimer->start(5000);
     m_phaseTransitionInProgress = false;
 }
 
@@ -2933,7 +2959,9 @@ void ProcessRunner::onFallbackHeadFinished() {
     }
 
     qint64 contentLen = -1;
-    if (reply->error() == QNetworkReply::NoError) {
+    const bool replyUsable = (reply->error() == QNetworkReply::NoError ||
+                              reply->error() == QNetworkReply::RemoteHostClosedError);
+    if (replyUsable) {
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (httpStatus >= 200 && httpStatus < 300) {
             const QVariant lenVar = reply->header(QNetworkRequest::ContentLengthHeader);
@@ -2942,6 +2970,31 @@ void ProcessRunner::onFallbackHeadFinished() {
                 const qint64 parsed = lenVar.toLongLong(&ok);
                 if (ok && parsed > 0) {
                     contentLen = parsed;
+                }
+            }
+            if (contentLen <= 0) {
+                const QByteArray rawLen = reply->rawHeader("Content-Length").trimmed();
+                if (!rawLen.isEmpty()) {
+                    const QList<QByteArray> parts = rawLen.split(',');
+                    qint64 candidate = -1;
+                    bool allSameValid = !parts.isEmpty();
+                    for (const QByteArray &part : parts) {
+                        bool ok = false;
+                        const qint64 v = part.trimmed().toLongLong(&ok);
+                        if (!ok || v <= 0) {
+                            allSameValid = false;
+                            break;
+                        }
+                        if (candidate < 0) {
+                            candidate = v;
+                        } else if (v != candidate) {
+                            allSameValid = false;
+                            break;
+                        }
+                    }
+                    if (allSameValid && candidate > 0) {
+                        contentLen = candidate;
+                    }
                 }
             }
         }

@@ -235,6 +235,71 @@ int main(int argc, char *argv[]) {
             timeStartInput->clear();
         }},
 
+        {"H4_crop_autofill_updates_and_clears_when_checked_preserves_user_typed", [&]() {
+            cropCheckBox->setChecked(false);
+            timeStartInput->clear();
+
+            // 1. Paste URL 1 with &t=10s -> auto-fills 00:10; user checks crop checkbox to use it
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=aaa11111111&t=10s"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:10"),
+                        "URL 1 must auto-fill 00:10");
+            cropCheckBox->setChecked(true);
+            QCoreApplication::processEvents();
+            TEST_ASSERT(panel->timeStartText() == QStringLiteral("00:10"),
+                        "checked crop must expose auto-filled 00:10");
+
+            // 2. While crop checkbox is ON, paste URL 2 with &t=45s -> auto-filled start updates to 00:45
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=bbb22222222&t=45s"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(cropCheckBox->isChecked(), "crop checkbox must remain checked");
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:45"),
+                        "stale auto-filled 00:10 must update to 00:45 while crop is checked, got: " +
+                        timeStartInput->text().toStdString());
+            TEST_ASSERT(panel->timeStartText() == QStringLiteral("00:45"),
+                        "timeStartText() must reflect updated 00:45");
+
+            // 3. While crop checkbox is ON, paste URL 3 without t= -> stale auto-filled 00:45 is cleared!
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=ccc33333333"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(cropCheckBox->isChecked(), "crop checkbox itself must not be forcefully unchecked");
+            TEST_ASSERT(timeStartInput->text().isEmpty(),
+                        "stale auto-filled 00:45 must be cleared on URL without t= while crop is checked, got: " +
+                        timeStartInput->text().toStdString());
+            TEST_ASSERT(panel->timeStartText().isEmpty(),
+                        "timeStartText() must be empty after clearing stale auto-filled start");
+
+            // 4. While crop checkbox is ON and start is empty, paste URL with &t=90s -> auto-fills 01:30, then clears on URL without t=
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=ddd44444444&t=90s"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("01:30"),
+                        "empty start with crop checked must auto-fill 01:30, got: " + timeStartInput->text().toStdString());
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=eee55555555"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(timeStartInput->text().isEmpty(),
+                        "auto-filled 01:30 must clear when switching to URL without t=");
+
+            // 5. User manually types 00:10 (matching a URL timestamp!) while crop is ON -> NEVER overwritten or cleared
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=fff66666666&t=10s"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:10"), "precondition: auto-filled 00:10");
+            // Simulate user editing the field (clearing & re-typing 00:10)
+            timeStartInput->clear();
+            timeStartInput->setText(QStringLiteral("00:10"));
+            QCoreApplication::processEvents();
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=ggg77777777&t=55s"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:10"),
+                        "user-typed 00:10 must NEVER be overwritten by new URL timestamp");
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=hhh88888888"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:10"),
+                        "user-typed 00:10 must NEVER be cleared by URL without timestamp");
+
+            cropCheckBox->setChecked(false);
+            timeStartInput->clear();
+        }},
+
         {"F17_log_filter_thumbnails_convertor", [&]() {
             panel->clearLog();
             const QString line1 = QStringLiteral("[ThumbnailsConvertor] Converting thumbnail \"C:\\x.webp\" to jpg");

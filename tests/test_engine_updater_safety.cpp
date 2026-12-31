@@ -250,7 +250,8 @@ void testHappyPathUpgradeExisting(const Binaries &bins) {
     TEST_ASSERT(out.message.contains(QStringLiteral("2026.12.12")), "success message must report new version");
     TEST_ASSERT(readTestFile(target) == bins.newExe, "yt-dlp.exe bytes must equal newExe");
     TEST_ASSERT(runVersionStdout(target) == QStringLiteral("2026.12.12"), "new yt-dlp.exe --version mismatch");
-    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".bak")), ".bak backup must be deleted on success");
+    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".bak")), ".bak backup must not exist");
+    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".uml-bak")), ".uml-bak backup must be deleted on success");
     TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".download")), ".download temp must not remain");
 }
 
@@ -430,9 +431,9 @@ void testVersionTimeoutNonBlockingAndKeepsVerified(const Binaries &bins) {
     QTemporaryDir dir;
     TEST_ASSERT(dir.isValid(), "temp dir");
     const QString target = QDir(dir.path()).filePath(QStringLiteral("yt-dlp.exe"));
-    const QString extraBak = target + QStringLiteral(".bak.2");
+    const QString extraBak = target + QStringLiteral(".uml-bak.2");
     TEST_ASSERT(writeTestFile(target, bins.oldExe), "write oldExe");
-    TEST_ASSERT(writeTestFile(extraBak, "existing-unlocked-extra-bak"), "write extra .bak.2");
+    TEST_ASSERT(writeTestFile(extraBak, "existing-unlocked-extra-bak"), "write extra .uml-bak.2");
 
     LocalReleaseServer server;
     server.setRoute(QStringLiteral("/SHA2-256SUMS"), 200, "OK", buildRealisticSums(sha256Hex(bins.hangExe)));
@@ -468,26 +469,26 @@ void testVersionTimeoutNonBlockingAndKeepsVerified(const Binaries &bins) {
                 "timeout alone on SHA-256-verified binary must NOT trigger deletion or rollback: " + out.message.toStdString());
     TEST_ASSERT(readTestFile(target) == bins.hangExe,
                 "SHA-256-verified binary must be kept on --version timeout (not rolled back)");
-    TEST_ASSERT(QFileInfo::exists(target + QStringLiteral(".bak")),
-                ".bak MUST be kept when verifyTimedOut=true because the new binary never completed --version");
-    TEST_ASSERT(readTestFile(target + QStringLiteral(".bak")) == bins.oldExe,
-                "kept .bak must contain the previous working oldExe");
-    TEST_ASSERT(runVersionStdout(target + QStringLiteral(".bak")) == QStringLiteral("2026.01.01"),
-                "kept .bak must still be executable");
+    TEST_ASSERT(QFileInfo::exists(target + QStringLiteral(".uml-bak")),
+                ".uml-bak MUST be kept when verifyTimedOut=true because the new binary never completed --version");
+    TEST_ASSERT(readTestFile(target + QStringLiteral(".uml-bak")) == bins.oldExe,
+                "kept .uml-bak must contain the previous working oldExe");
+    TEST_ASSERT(runVersionStdout(target + QStringLiteral(".uml-bak")) == QStringLiteral("2026.01.01"),
+                "kept .uml-bak must still be executable");
     TEST_ASSERT(QFileInfo::exists(extraBak),
                 "cleanupUnlockedStaleBackups must NOT be called when verifyTimedOut=true");
     TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".download")), ".download must not remain");
     TEST_ASSERT(!QFileInfo::exists(QDir(dir.path()).filePath(QStringLiteral("yt-dlp.verify.exe"))),
                 "yt-dlp.verify.exe must not remain");
 
-    // Re-running update when SHA-256 already matches must not delete the kept .bak either
+    // Re-running update when SHA-256 already matches must not delete the kept .uml-bak either
     EngineUpdater updater2;
     updater2.setTargetDir(dir.path());
     updater2.setReleaseBaseUrl(server.baseUrl());
     const UpdateOutcome out2 = runUpdater(updater2);
     TEST_ASSERT(out2.success, "subsequent local SHA-256 skip must succeed");
-    TEST_ASSERT(QFileInfo::exists(target + QStringLiteral(".bak")),
-                "local SHA-256 skip must preserve .bak kept after verifyTimedOut=true");
+    TEST_ASSERT(QFileInfo::exists(target + QStringLiteral(".uml-bak")),
+                "local SHA-256 skip must preserve .uml-bak kept after verifyTimedOut=true");
 }
 
 void testTruncatedYtDlpRepairedViaUpdateEngine(const Binaries &bins) {
@@ -649,9 +650,9 @@ void testCopyFileWBackupFailureAbortsBeforeMove(const Binaries &bins) {
         }
     } roGuard{&readOnlyPaths};
 
-    markReadOnly(target + QStringLiteral(".bak"));
+    markReadOnly(target + QStringLiteral(".uml-bak"));
     for (int i = 1; i <= 64; ++i) {
-        markReadOnly(QStringLiteral("%1.bak.%2").arg(target).arg(i));
+        markReadOnly(QStringLiteral("%1.uml-bak.%2").arg(target).arg(i));
     }
 
     LocalReleaseServer server;
@@ -1065,11 +1066,11 @@ void testLockedStaleBakNonFatalAndRollback(const Binaries &bins) {
     QTemporaryDir dir;
     TEST_ASSERT(dir.isValid(), "temp dir");
     const QString target = QDir(dir.path()).filePath(QStringLiteral("yt-dlp.exe"));
-    const QString staleBak = target + QStringLiteral(".bak");
+    const QString staleBak = target + QStringLiteral(".uml-bak");
     TEST_ASSERT(writeTestFile(target, bins.oldExe), "write oldExe");
     TEST_ASSERT(writeTestFile(staleBak, "locked stale backup from running download"), "write staleBak");
 
-    // Lock stale yt-dlp.exe.bak without FILE_SHARE_DELETE, simulating an older running yt-dlp process
+    // Lock stale yt-dlp.exe.uml-bak without FILE_SHARE_DELETE, simulating an older running yt-dlp process
     const QString nativeBak = QDir::toNativeSeparators(staleBak);
     HANDLE hBakLock = CreateFileW(
         reinterpret_cast<LPCWSTR>(nativeBak.utf16()),
@@ -1079,7 +1080,7 @@ void testLockedStaleBakNonFatalAndRollback(const Binaries &bins) {
         OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
-    TEST_ASSERT(hBakLock != INVALID_HANDLE_VALUE, "failed to lock stale .bak");
+    TEST_ASSERT(hBakLock != INVALID_HANDLE_VALUE, "failed to lock stale .uml-bak");
 
     struct HandleGuard {
         HANDLE *h;
@@ -1091,7 +1092,7 @@ void testLockedStaleBakNonFatalAndRollback(const Binaries &bins) {
         }
     } bakGuard{&hBakLock};
 
-    // Part A: Update succeeds despite locked yt-dlp.exe.bak by using fallback yt-dlp.exe.bak.1
+    // Part A: Update succeeds despite locked yt-dlp.exe.uml-bak by using fallback yt-dlp.exe.uml-bak.1
     LocalReleaseServer server;
     server.setRoute(QStringLiteral("/SHA2-256SUMS"), 200, "OK", buildRealisticSums(sha256Hex(bins.newExe)));
     server.setRoute(QStringLiteral("/yt-dlp.exe"), 200, "OK", bins.newExe);
@@ -1101,12 +1102,12 @@ void testLockedStaleBakNonFatalAndRollback(const Binaries &bins) {
     updater.setReleaseBaseUrl(server.baseUrl());
     const UpdateOutcome out1 = runUpdater(updater);
 
-    TEST_ASSERT(out1.success, "locked stale .bak must not block upgrade: " + out1.message.toStdString());
+    TEST_ASSERT(out1.success, "locked stale .uml-bak must not block upgrade: " + out1.message.toStdString());
     TEST_ASSERT(readTestFile(target) == bins.newExe, "yt-dlp.exe must be upgraded to newExe");
-    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".bak.1")), "fallback .bak.1 must be cleaned up on success");
+    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".uml-bak.1")), "fallback .uml-bak.1 must be cleaned up on success");
     TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".download")), ".download must not remain");
 
-    // Part B: With stale .bak STILL locked, a broken binary must still roll back via fallback .bak.1
+    // Part B: With stale .uml-bak STILL locked, a broken binary must still roll back via fallback .uml-bak.1
     server.setRoute(QStringLiteral("/SHA2-256SUMS"), 200, "OK", buildRealisticSums(sha256Hex(bins.failExe)));
     server.setRoute(QStringLiteral("/yt-dlp.exe"), 200, "OK", bins.failExe);
 
@@ -1115,12 +1116,12 @@ void testLockedStaleBakNonFatalAndRollback(const Binaries &bins) {
     updater2.setReleaseBaseUrl(server.baseUrl());
     const UpdateOutcome out2 = runUpdater(updater2);
 
-    TEST_ASSERT(!out2.success, "failing --version must still fail with locked stale .bak");
-    TEST_ASSERT(readTestFile(target) == bins.newExe, "rollback via fallback .bak.1 must restore newExe");
+    TEST_ASSERT(!out2.success, "failing --version must still fail with locked stale .uml-bak");
+    TEST_ASSERT(readTestFile(target) == bins.newExe, "rollback via fallback .uml-bak.1 must restore newExe");
     TEST_ASSERT(runVersionStdout(target) == QStringLiteral("2026.12.12"), "rolled-back yt-dlp.exe must run");
-    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".bak.1")), "fallback .bak.1 must be gone after rollback");
+    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".uml-bak.1")), "fallback .uml-bak.1 must be gone after rollback");
 
-    // Part C: Once the stale .bak lock is released, the next successful update cleans it up too
+    // Part C: Once the stale .uml-bak lock is released, the next successful update cleans it up too
     CloseHandle(hBakLock);
     hBakLock = INVALID_HANDLE_VALUE;
 
@@ -1133,8 +1134,179 @@ void testLockedStaleBakNonFatalAndRollback(const Binaries &bins) {
     const UpdateOutcome out3 = runUpdater(updater3);
 
     TEST_ASSERT(out3.success, "subsequent update after unlock must succeed");
-    TEST_ASSERT(!QFileInfo::exists(staleBak), "unlocked stale .bak must be cleaned up on next update");
-    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".bak.1")), "no .bak.1 leftover");
+    TEST_ASSERT(!QFileInfo::exists(staleBak), "unlocked stale .uml-bak must be cleaned up on next update");
+    TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".uml-bak.1")), "no .uml-bak.1 leftover");
+}
+
+void testUserOwnedLegacyBakNeverOverwrittenOrDeleted(const Binaries &bins) {
+    // Part A: Existing user yt-dlp.exe.bak and yt-dlp.exe.bak.1 must NEVER be overwritten by CopyFileW
+    // or deleted by cleanupUnlockedStaleBackups across upgrades and rollbacks.
+    {
+        QTemporaryDir dir;
+        TEST_ASSERT(dir.isValid(), "temp dir A");
+        const QString target = QDir(dir.path()).filePath(QStringLiteral("yt-dlp.exe"));
+        const QString userBak = target + QStringLiteral(".bak");
+        const QString userBak1 = target + QStringLiteral(".bak.1");
+        const QByteArray userBakBytes("USER_OWNED_LEGACY_BAK_DO_NOT_OVERWRITE_OR_DELETE");
+        const QByteArray userBak1Bytes("USER_OWNED_LEGACY_BAK_1_DO_NOT_OVERWRITE_OR_DELETE");
+        const QString userBakSha = sha256Hex(userBakBytes);
+        const QString userBak1Sha = sha256Hex(userBak1Bytes);
+
+        TEST_ASSERT(writeTestFile(target, bins.oldExe), "write oldExe");
+        TEST_ASSERT(writeTestFile(userBak, userBakBytes), "write user .bak");
+        TEST_ASSERT(writeTestFile(userBak1, userBak1Bytes), "write user .bak.1");
+
+        LocalReleaseServer server;
+        server.setRoute(QStringLiteral("/SHA2-256SUMS"), 200, "OK", buildRealisticSums(sha256Hex(bins.newExe)));
+        server.setRoute(QStringLiteral("/yt-dlp.exe"), 200, "OK", bins.newExe);
+
+        EngineUpdater updater1;
+        updater1.setTargetDir(dir.path());
+        updater1.setReleaseBaseUrl(server.baseUrl());
+        const UpdateOutcome out1 = runUpdater(updater1);
+        TEST_ASSERT(out1.success, "upgrade 1 must succeed: " + out1.message.toStdString());
+        TEST_ASSERT(readTestFile(target) == bins.newExe, "yt-dlp.exe must be upgraded to newExe");
+        TEST_ASSERT(QFileInfo::exists(userBak) && sha256Hex(readTestFile(userBak)) == userBakSha,
+                    "user yt-dlp.exe.bak was overwritten or deleted during successful upgrade!");
+        TEST_ASSERT(QFileInfo::exists(userBak1) && sha256Hex(readTestFile(userBak1)) == userBak1Sha,
+                    "user yt-dlp.exe.bak.1 was overwritten or deleted during successful upgrade!");
+        TEST_ASSERT(!QFileInfo::exists(target + QStringLiteral(".uml-bak")),
+                    "app-owned .uml-bak must be cleaned up on verified upgrade");
+
+        // Failing --version upgrade must also leave user .bak/.bak.1 completely untouched
+        server.setRoute(QStringLiteral("/SHA2-256SUMS"), 200, "OK", buildRealisticSums(sha256Hex(bins.failExe)));
+        server.setRoute(QStringLiteral("/yt-dlp.exe"), 200, "OK", bins.failExe);
+
+        EngineUpdater updater2;
+        updater2.setTargetDir(dir.path());
+        updater2.setReleaseBaseUrl(server.baseUrl());
+        const UpdateOutcome out2 = runUpdater(updater2);
+        TEST_ASSERT(!out2.success, "failing --version upgrade must fail");
+        TEST_ASSERT(readTestFile(target) == bins.newExe, "yt-dlp.exe must remain newExe");
+        TEST_ASSERT(QFileInfo::exists(userBak) && sha256Hex(readTestFile(userBak)) == userBakSha,
+                    "user yt-dlp.exe.bak was modified or deleted on failed upgrade!");
+        TEST_ASSERT(QFileInfo::exists(userBak1) && sha256Hex(readTestFile(userBak1)) == userBak1Sha,
+                    "user yt-dlp.exe.bak.1 was modified or deleted on failed upgrade!");
+    }
+
+    // Part B: Legacy .bak may be READ for auto-recovery when yt-dlp.exe is missing,
+    // but must NEVER be deleted or moved away.
+    {
+        QTemporaryDir dir;
+        TEST_ASSERT(dir.isValid(), "temp dir B");
+        const QString target = QDir(dir.path()).filePath(QStringLiteral("yt-dlp.exe"));
+        const QString legacyBak = target + QStringLiteral(".bak");
+        const QString legacySha = sha256Hex(bins.oldExe);
+        TEST_ASSERT(writeTestFile(legacyBak, bins.oldExe), "write legacy .bak");
+
+        QString recoveredFrom;
+        TEST_ASSERT(EngineUpdater::recoverFromBackupIfNeeded(dir.path(), &recoveredFrom),
+                    "legacy .bak must still recover missing yt-dlp.exe");
+        TEST_ASSERT(readTestFile(target) == bins.oldExe, "recovered yt-dlp.exe must equal legacy .bak");
+        TEST_ASSERT(runVersionStdout(target) == QStringLiteral("2026.01.01"), "recovered yt-dlp.exe must run");
+        TEST_ASSERT(QFileInfo::exists(legacyBak) && sha256Hex(readTestFile(legacyBak)) == legacySha,
+                    "legacy yt-dlp.exe.bak must NOT be deleted or modified during recovery!");
+    }
+}
+
+void testAutoRecoveryRenamesNonEmptyInvalidYtDlpAside(const Binaries &bins) {
+    // Part A: Non-empty invalid yt-dlp.exe + valid backup -> renamed aside to unique name (never destroyed!)
+    {
+        QTemporaryDir dir;
+        TEST_ASSERT(dir.isValid(), "temp dir A");
+        const QString target = QDir(dir.path()).filePath(QStringLiteral("yt-dlp.exe"));
+        const QByteArray invalidPayload("#!/usr/bin/env python3\n# user custom non-PE file that must never be destroyed\n");
+        const QString invalidSha = sha256Hex(invalidPayload);
+        TEST_ASSERT(writeTestFile(target, invalidPayload), "write non-empty invalid yt-dlp.exe");
+        TEST_ASSERT(writeTestFile(target + QStringLiteral(".bak"), bins.oldExe), "write valid legacy .bak");
+
+        QString recoveredFrom;
+        TEST_ASSERT(EngineUpdater::recoverFromBackupIfNeeded(dir.path(), &recoveredFrom),
+                    "recovery must succeed for non-empty invalid yt-dlp.exe when valid backup exists");
+        TEST_ASSERT(readTestFile(target) == bins.oldExe, "yt-dlp.exe must be restored from backup");
+        TEST_ASSERT(runVersionStdout(target) == QStringLiteral("2026.01.01"), "restored yt-dlp.exe must run");
+
+        // Locate renamed-aside copy with exact original SHA-256
+        bool foundPreservedCopy = false;
+        const QFileInfoList files = QDir(dir.path()).entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+        for (const QFileInfo &fi : files) {
+            if (fi.fileName().compare(QStringLiteral("yt-dlp.exe"), Qt::CaseInsensitive) == 0 ||
+                fi.fileName().compare(QStringLiteral("yt-dlp.exe.bak"), Qt::CaseInsensitive) == 0) {
+                continue;
+            }
+            if (sha256Hex(readTestFile(fi.absoluteFilePath())) == invalidSha) {
+                foundPreservedCopy = true;
+                break;
+            }
+        }
+        TEST_ASSERT(foundPreservedCopy,
+                    "non-empty invalid yt-dlp.exe was DESTROYED instead of renamed aside to a unique filename!");
+        TEST_ASSERT(QFileInfo::exists(target + QStringLiteral(".bak")),
+                    "legacy .bak must remain intact after recovery");
+    }
+
+    // Part B: Two sequential recoveries of different non-empty invalid files -> both preserved under unique names
+    {
+        QTemporaryDir dir;
+        TEST_ASSERT(dir.isValid(), "temp dir B");
+        const QString target = QDir(dir.path()).filePath(QStringLiteral("yt-dlp.exe"));
+        const QByteArray payload1 = bins.oldExe.left(768);
+        const QByteArray payload2("SECOND_DISTINCT_INVALID_YTDLP_PAYLOAD_BYTES");
+        const QString sha1 = sha256Hex(payload1);
+        const QString sha2 = sha256Hex(payload2);
+
+        TEST_ASSERT(writeTestFile(target + QStringLiteral(".bak"), bins.oldExe), "write legacy .bak");
+
+        TEST_ASSERT(writeTestFile(target, payload1), "write invalid payload 1");
+        TEST_ASSERT(EngineUpdater::recoverFromBackupIfNeeded(dir.path()), "first recovery must succeed");
+        TEST_ASSERT(readTestFile(target) == bins.oldExe, "first recovery restored yt-dlp.exe");
+
+        TEST_ASSERT(writeTestFile(target, payload2), "write invalid payload 2");
+        TEST_ASSERT(EngineUpdater::recoverFromBackupIfNeeded(dir.path()), "second recovery must succeed");
+        TEST_ASSERT(readTestFile(target) == bins.oldExe, "second recovery restored yt-dlp.exe");
+
+        bool found1 = false;
+        bool found2 = false;
+        const QFileInfoList files = QDir(dir.path()).entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+        for (const QFileInfo &fi : files) {
+            if (fi.fileName().compare(QStringLiteral("yt-dlp.exe"), Qt::CaseInsensitive) == 0 ||
+                fi.fileName().compare(QStringLiteral("yt-dlp.exe.bak"), Qt::CaseInsensitive) == 0) {
+                continue;
+            }
+            const QString h = sha256Hex(readTestFile(fi.absoluteFilePath()));
+            if (h == sha1) found1 = true;
+            if (h == sha2) found2 = true;
+        }
+        TEST_ASSERT(found1 && found2,
+                    "sequential auto-recoveries must preserve BOTH non-empty invalid files under unique names!");
+    }
+
+    // Part C: Locked non-empty invalid yt-dlp.exe cannot be renamed aside -> recovery must abort, never destroy it
+    {
+        QTemporaryDir dir;
+        TEST_ASSERT(dir.isValid(), "temp dir C");
+        const QString target = QDir(dir.path()).filePath(QStringLiteral("yt-dlp.exe"));
+        const QByteArray lockedInvalid("LOCKED_NON_EMPTY_INVALID_FILE");
+        TEST_ASSERT(writeTestFile(target, lockedInvalid), "write locked invalid yt-dlp.exe");
+        TEST_ASSERT(writeTestFile(target + QStringLiteral(".bak"), bins.oldExe), "write valid .bak");
+
+        const QString nativeTarget = QDir::toNativeSeparators(target);
+        HANDLE hLock = CreateFileW(
+            reinterpret_cast<LPCWSTR>(nativeTarget.utf16()),
+            GENERIC_READ,
+            FILE_SHARE_READ,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        TEST_ASSERT(hLock != INVALID_HANDLE_VALUE, "lock invalid yt-dlp.exe");
+        struct Guard { HANDLE h; ~Guard() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); } } g{hLock};
+
+        TEST_ASSERT(!EngineUpdater::recoverFromBackupIfNeeded(dir.path()),
+                    "recovery must abort if non-empty invalid yt-dlp.exe cannot be renamed aside");
+        TEST_ASSERT(readTestFile(target) == lockedInvalid,
+                    "locked non-empty invalid yt-dlp.exe must remain untouched");
+    }
 }
 
 } // namespace
@@ -1215,6 +1387,8 @@ int main(int argc, char *argv[]) {
         {"locked-existing-binary-aborts-before-download", testLockedExistingBinaryAbortsBeforeDownload},
         {"unwritable-dir-aborts-before-download", testUnwritableDirAbortsBeforeDownload},
         {"locked-stale-bak-nonfatal-and-rollback", testLockedStaleBakNonFatalAndRollback},
+        {"h4-user-owned-legacy-bak-never-overwritten-or-deleted", testUserOwnedLegacyBakNeverOverwrittenOrDeleted},
+        {"h4-auto-recovery-renames-non-empty-invalid-ytdlp-aside", testAutoRecoveryRenamesNonEmptyInvalidYtDlpAside},
     };
 
     int passed = 0;

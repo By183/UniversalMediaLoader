@@ -30,8 +30,10 @@ public:
     void setDownloadActiveChecker(std::function<bool()> checker);
     void setSimulatedMaxDownloadBytesForTesting(qint64 maxBytes);
 
-    // Restores yt-dlp.exe from a valid .bak/.bak.N backup ONLY when yt-dlp.exe is missing or 0 bytes.
-    // Never overwrites an existing non-empty yt-dlp.exe.
+    // Restores yt-dlp.exe from a valid app-owned (.uml-bak/.uml-bak.N) or legacy (.bak/.bak.N)
+    // backup ONLY when yt-dlp.exe is missing, 0 bytes, or structurally invalid.
+    // Never overwrites a valid yt-dlp.exe, never deletes legacy .bak files, and renames any
+    // non-empty invalid yt-dlp.exe aside to a unique filename before replacing it.
     static bool recoverFromBackupIfNeeded(const QString &targetDir, QString *recoveredFromOut = nullptr);
 
     static QString parseExpectedSha256(const QByteArray &sumsData,

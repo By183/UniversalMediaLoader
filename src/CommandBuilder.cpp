@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 #include <QUrl>
 #include <QUrlQuery>
+#include <climits>
 #include <cmath>
 #ifdef _WIN32
 #include <windows.h>
@@ -166,6 +167,9 @@ int CommandBuilder::computeMaxStemLength(const QString &outputDir, int fixedSuff
 }
 
 bool CommandBuilder::hasEnoughDiskSpace(qint64 bytesAvailable, qint64 minRequiredBytes) {
+    if (minRequiredBytes >= LLONG_MAX) {
+        return false;
+    }
     if (bytesAvailable < 0) {
         return true;
     }
@@ -316,10 +320,7 @@ QString CommandBuilder::formatTimestamp(const QString &input) {
 QString CommandBuilder::findYtDlpCmd() {
     QString appDir = resolveApplicationDir();
     QString localBinary = QDir(appDir).filePath("yt-dlp.exe");
-    const QFileInfo localInfo(localBinary);
-    if (!localInfo.exists() || localInfo.size() <= 0) {
-        EngineUpdater::recoverFromBackupIfNeeded(appDir);
-    }
+    EngineUpdater::recoverFromBackupIfNeeded(appDir);
     if (QFileInfo::exists(localBinary) && QFileInfo(localBinary).size() > 0) {
         return QDir::toNativeSeparators(localBinary);
     }
