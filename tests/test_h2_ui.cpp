@@ -6,6 +6,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -170,8 +171,13 @@ int main(int argc, char *argv[]) {
     auto *statusLabel = panel ? panel->findChild<QLabel *>(QStringLiteral("StatusLabel")) : nullptr;
     auto *cropCheckBox = panel ? panel->findChild<QCheckBox *>(QStringLiteral("timeCropCheckbox")) : nullptr;
     auto *timeStartInput = panel ? panel->findChild<QLineEdit *>(QStringLiteral("timeStartInput")) : nullptr;
+    auto *timeEndInput = panel ? panel->findChild<QLineEdit *>(QStringLiteral("timeEndInput")) : nullptr;
+    auto *urlInput = panel ? panel->findChild<QLineEdit *>(QStringLiteral("UrlInput")) : nullptr;
+    QPushButton *pasteBtn = panel ? panel->pasteButton() : nullptr;
+    QPushButton *resetCropBtn = panel ? panel->resetCropButton() : nullptr;
 
-    if (!sidebar || !panel || !runner || !logArea || !statusLabel || !cropCheckBox || !timeStartInput) {
+    if (!sidebar || !panel || !runner || !logArea || !statusLabel || !cropCheckBox ||
+        !timeStartInput || !timeEndInput || !urlInput || !pasteBtn || !resetCropBtn) {
         std::cerr << "FAIL: could not locate required MainWindow/MainPanel child widgets" << std::endl;
         return 1;
     }
@@ -298,6 +304,106 @@ int main(int argc, char *argv[]) {
 
             cropCheckBox->setChecked(false);
             timeStartInput->clear();
+        }},
+
+        {"UX_paste_url_and_reset_crop_buttons", [&]() {
+            cropCheckBox->setChecked(false);
+            timeStartInput->clear();
+            timeEndInput->clear();
+            panel->setUrlText(QString());
+            QCoreApplication::processEvents();
+
+            // Initial disabled state: Paste enabled while idle; Reset disabled while crop unchecked
+            TEST_ASSERT(pasteBtn->isEnabled(), "paste button must be enabled while idle");
+            TEST_ASSERT(!resetCropBtn->isEnabled(), "reset crop button must be disabled when crop checkbox is unchecked");
+
+            // 1. Paste button inserts trimmed clipboard text and triggers timestamp autofill
+            QClipboard *clipboard = QApplication::clipboard();
+            TEST_ASSERT(clipboard != nullptr, "clipboard unavailable");
+            const QString rawClip = QStringLiteral("   https://www.youtube.com/watch?v=paste123456&t=25s  \r\n");
+            clipboard->setText(rawClip);
+            pasteBtn->click();
+            QCoreApplication::processEvents();
+
+            TEST_ASSERT(panel->urlText() == QStringLiteral("https://www.youtube.com/watch?v=paste123456&t=25s"),
+                        "paste button must insert trimmed clipboard URL, got: " + panel->urlText().toStdString());
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:25"),
+                        "paste button must trigger timestamp autofill (00:25), got: " + timeStartInput->text().toStdString());
+
+            // 2. Empty or whitespace-only clipboard must do nothing (keep existing URL intact)
+            clipboard->setText(QStringLiteral("   \t\r\n  "));
+            pasteBtn->click();
+            QCoreApplication::processEvents();
+            TEST_ASSERT(panel->urlText() == QStringLiteral("https://www.youtube.com/watch?v=paste123456&t=25s"),
+                        "whitespace clipboard must NOT clear existing URL");
+
+            clipboard->setText(QString());
+            pasteBtn->click();
+            QCoreApplication::processEvents();
+            TEST_ASSERT(panel->urlText() == QStringLiteral("https://www.youtube.com/watch?v=paste123456&t=25s"),
+                        "empty clipboard must NOT clear existing URL");
+
+            // 3. Reset button clears both auto-filled Start and End without unchecking crop checkbox, and resets auto-fill state
+            cropCheckBox->setChecked(true);
+            QCoreApplication::processEvents();
+            TEST_ASSERT(resetCropBtn->isEnabled(), "reset crop button must be enabled when crop is checked and idle");
+            timeEndInput->setText(QStringLiteral("01:00"));
+            QCoreApplication::processEvents();
+
+            resetCropBtn->click();
+            QCoreApplication::processEvents();
+            TEST_ASSERT(cropCheckBox->isChecked(), "reset crop button must NOT uncheck crop checkbox");
+            TEST_ASSERT(timeStartInput->text().isEmpty() && panel->timeStartText().isEmpty(),
+                        "reset crop button must clear auto-filled Start field");
+            TEST_ASSERT(timeEndInput->text().isEmpty() && panel->timeEndText().isEmpty(),
+                        "reset crop button must clear End field");
+
+            // After reset, pasting a new URL with &t=40s must autofill cleanly again
+            panel->setUrlText(QStringLiteral("https://www.youtube.com/watch?v=afterreset1&t=40s"));
+            QCoreApplication::processEvents();
+            TEST_ASSERT(timeStartInput->text() == QStringLiteral("00:40"),
+                        "autofill after reset must populate 00:40, got: " + timeStartInput->text().toStdString());
+
+            // 4. Reset button also clears user-typed Start and End without unchecking crop checkbox
+            timeStartInput->setText(QStringLiteral("00:12"));
+            timeEndInput->setText(QStringLiteral("00:58"));
+            QCoreApplication::processEvents();
+            resetCropBtn->click();
+            QCoreApplication::processEvents();
+            TEST_ASSERT(cropCheckBox->isChecked(), "reset must keep crop checkbox checked after clearing manual values");
+            TEST_ASSERT(timeStartInput->text().isEmpty() && timeEndInput->text().isEmpty(),
+                        "reset must clear user-typed Start and End fields");
+
+            // 5. Disabled states: downloading, cancelling, updating engine
+            panel->setGuiDownloadingState(true);
+            TEST_ASSERT(!pasteBtn->isEnabled() && !urlInput->isEnabled(),
+                        "paste button must be disabled while downloading");
+            TEST_ASSERT(!resetCropBtn->isEnabled() && !timeStartInput->isEnabled() && !timeEndInput->isEnabled(),
+                        "reset crop button and crop inputs must be disabled while downloading");
+
+            panel->setCancellingState(true);
+            TEST_ASSERT(!pasteBtn->isEnabled() && !resetCropBtn->isEnabled(),
+                        "paste and reset buttons must stay disabled while cancelling");
+
+            panel->setGuiDownloadingState(false);
+            TEST_ASSERT(pasteBtn->isEnabled() && resetCropBtn->isEnabled(),
+                        "paste and reset buttons must re-enable after download ends (crop still checked)");
+
+            panel->setUpdatingEngineState(true);
+            TEST_ASSERT(!pasteBtn->isEnabled() && !urlInput->isEnabled(),
+                        "paste button and URL input must be disabled while updating engine");
+            TEST_ASSERT(!resetCropBtn->isEnabled() && !timeStartInput->isEnabled() && !timeEndInput->isEnabled(),
+                        "reset crop button and crop inputs must be disabled while updating engine");
+
+            panel->setUpdatingEngineState(false);
+            TEST_ASSERT(pasteBtn->isEnabled() && resetCropBtn->isEnabled(),
+                        "paste and reset buttons must re-enable after engine update finishes");
+
+            // Unchecking crop disables reset button again
+            cropCheckBox->setChecked(false);
+            QCoreApplication::processEvents();
+            TEST_ASSERT(!resetCropBtn->isEnabled(), "unchecking crop must disable reset crop button");
+            panel->setUrlText(QString());
         }},
 
         {"F17_log_filter_thumbnails_convertor", [&]() {

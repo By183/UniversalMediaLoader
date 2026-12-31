@@ -113,6 +113,36 @@ QPushButton#PasteButton:pressed {
     background-color: #4338CA;
 }
 
+QPushButton#PasteButton:disabled {
+    background-color: #B8B8BD;
+    color: #6B7280;
+}
+
+QPushButton#ResetCropButton {
+    background-color: #FFFFFF;
+    color: #1F2937;
+    border: 1px solid #9CA3AF;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-weight: bold;
+    font-size: 12px;
+}
+
+QPushButton#ResetCropButton:hover {
+    background-color: #F3F4F6;
+    border-color: #3B82F6;
+}
+
+QPushButton#ResetCropButton:pressed {
+    background-color: #E5E7EB;
+}
+
+QPushButton#ResetCropButton:disabled {
+    background-color: #D1D5DB;
+    color: #6B7280;
+    border-color: #9CA3AF;
+}
+
 QPushButton#ThumbnailButton {
     background-color: #FFFFFF;
     color: #1F2937;

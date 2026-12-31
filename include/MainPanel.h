@@ -38,6 +38,8 @@ public:
     void setPausedState(bool isPaused);
     void parseAndSetTimestampFromUrl(const QString &url);
 
+    QPushButton* pasteButton() const { return m_pasteBtn; }
+    QPushButton* resetCropButton() const { return m_resetCropBtn; }
     QPushButton* downloadButton() const { return m_downloadBtn; }
     QPushButton* audioOnlyButton() const { return m_audioOnlyBtn; }
     QPushButton* thumbnailButton() const { return m_thumbnailBtn; }
@@ -53,6 +55,7 @@ signals:
 
 private slots:
     void onPasteClicked();
+    void onResetCropClicked();
     void onCropToggled(bool checked);
 
 private:
@@ -67,6 +70,7 @@ private:
     QWidget *m_cropContainer;
     QLineEdit *m_timeStartInput;
     QLineEdit *m_timeEndInput;
+    QPushButton *m_resetCropBtn;
     QPushButton *m_audioOnlyBtn;
     QPushButton *m_downloadBtn;
     QPushButton *m_pauseBtn;

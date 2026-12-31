@@ -67,6 +67,7 @@ MainPanel::MainPanel(QWidget *parent)
 
     m_pasteBtn = new QPushButton("📋 Вставить", this);
     m_pasteBtn->setObjectName("PasteButton");
+    m_pasteBtn->setToolTip("Вставить ссылку из буфера обмена");
     m_pasteBtn->setFixedHeight(44);
     m_pasteBtn->setCursor(Qt::PointingHandCursor);
     connect(m_pasteBtn, &QPushButton::clicked, this, &MainPanel::onPasteClicked);
@@ -199,8 +200,16 @@ MainPanel::MainPanel(QWidget *parent)
     endPairLayout->addWidget(endLabel);
     endPairLayout->addWidget(m_timeEndInput, 1);
 
+    m_resetCropBtn = new QPushButton("Сброс", m_cropContainer);
+    m_resetCropBtn->setObjectName("ResetCropButton");
+    m_resetCropBtn->setToolTip("Сбросить таймкоды");
+    m_resetCropBtn->setFixedHeight(38);
+    m_resetCropBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_resetCropBtn, &QPushButton::clicked, this, &MainPanel::onResetCropClicked);
+
     cropLayout->addLayout(startPairLayout, 1);
     cropLayout->addLayout(endPairLayout, 1);
+    cropLayout->addWidget(m_resetCropBtn, 0);
     cropBoxContainerLayout->addLayout(cropLayout);
 
     m_cropContainer->setVisible(false);
@@ -226,17 +235,39 @@ MainPanel::MainPanel(QWidget *parent)
     m_logEdit->setReadOnly(true);
     m_logEdit->setMinimumHeight(140);
     mainLayout->addWidget(m_logEdit, 1);
+
+    updateActionButtonsState();
 }
 
 void MainPanel::onPasteClicked() {
     QClipboard *clipboard = QGuiApplication::clipboard();
-    if (clipboard) {
-        m_urlInput->setText(clipboard->text().trimmed());
+    if (!clipboard) {
+        return;
+    }
+    const QString text = clipboard->text().trimmed();
+    if (text.isEmpty()) {
+        return;
+    }
+    m_urlInput->setText(text);
+    m_urlInput->setFocus();
+}
+
+void MainPanel::onResetCropClicked() {
+    m_isSettingAutoStart = true;
+    m_timeStartInput->clear();
+    m_isSettingAutoStart = false;
+    m_timeEndInput->clear();
+    m_startIsAutoFilled = false;
+    m_autoFilledStart.clear();
+    if (m_statusLabel->text().startsWith(QStringLiteral("⏱  В ссылке есть таймкод")) ||
+        m_statusLabel->text().startsWith(QStringLiteral("⏱  Начало обрезки обновлено по таймкоду ссылки"))) {
+        setStatus(QStringLiteral("Готов к работе"));
     }
 }
 
 void MainPanel::onCropToggled(bool checked) {
     m_cropContainer->setVisible(checked);
+    updateActionButtonsState();
 }
 
 void MainPanel::parseAndSetTimestampFromUrl(const QString &urlStr) {
@@ -371,12 +402,6 @@ void MainPanel::setGuiDownloadingState(bool downloading) {
     m_isCancelling = false;
     m_cancelBtn->setText("✕ Отмена");
     m_isDownloading = downloading;
-    m_urlInput->setEnabled(!downloading);
-    m_nameInput->setEnabled(!downloading);
-    m_cropCheckBox->setEnabled(!downloading);
-    m_timeStartInput->setEnabled(!downloading);
-    m_timeEndInput->setEnabled(!downloading);
-    m_pasteBtn->setEnabled(!downloading);
 
     m_pauseBtn->setEnabled(downloading);
     m_cancelBtn->setEnabled(downloading);
@@ -396,6 +421,7 @@ void MainPanel::setCancellingState(bool cancelling) {
     } else {
         m_cancelBtn->setText("✕ Отмена");
     }
+    updateActionButtonsState();
 }
 
 void MainPanel::setUpdatingEngineState(bool updating) {
@@ -404,11 +430,20 @@ void MainPanel::setUpdatingEngineState(bool updating) {
 }
 
 void MainPanel::updateActionButtonsState() {
-    const bool canStartDownload = !m_isDownloading && !m_isUpdatingEngine;
-    m_qualityCombo->setEnabled(canStartDownload);
-    m_thumbnailBtn->setEnabled(canStartDownload);
-    m_audioOnlyBtn->setEnabled(canStartDownload);
-    m_downloadBtn->setEnabled(canStartDownload);
+    const bool canEditInputs = !m_isDownloading && !m_isCancelling && !m_isUpdatingEngine;
+    m_urlInput->setEnabled(canEditInputs);
+    m_pasteBtn->setEnabled(canEditInputs);
+    m_nameInput->setEnabled(canEditInputs);
+    m_cropCheckBox->setEnabled(canEditInputs);
+    const bool canEditCrop = canEditInputs && m_cropCheckBox->isChecked();
+    m_timeStartInput->setEnabled(canEditCrop);
+    m_timeEndInput->setEnabled(canEditCrop);
+    m_resetCropBtn->setEnabled(canEditCrop);
+
+    m_qualityCombo->setEnabled(canEditInputs);
+    m_thumbnailBtn->setEnabled(canEditInputs);
+    m_audioOnlyBtn->setEnabled(canEditInputs);
+    m_downloadBtn->setEnabled(canEditInputs);
 }
 
 void MainPanel::setPausedState(bool isPaused) {
